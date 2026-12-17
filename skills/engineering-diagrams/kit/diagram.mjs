@@ -460,11 +460,11 @@ export function emblem(type, c) {
     case 'adc':
       return (
         P('M8 5H72L105 36L72 67H8Z', c) +
-        L('M15 36q6 -34 12 0t12 0', 3, paper) +
-        L('M49 47h9V36h10V25h12', 4, gold)
+        L('M15 36q6 -34 12 0t12 0', paper, 3) +
+        L('M49 47h9V36h10V25h12', gold, 4)
       );
     case 'dsp':
-      return chip() + L('M36 37h6l5 -11 7 20 7 -24 6 15h8', 3.6, mint) + O(61, 22, 3.5, gold);
+      return chip() + L('M36 37h6l5 -11 7 20 7 -24 6 15h8', mint, 3.6) + O(61, 22, 3.5, gold);
     case 'filter':
       return P('M5 7H107L70 43V58L42 69V43Z', c) + wave(28, 24, paper) + R(49, 46, 14, 6, gold, 2);
     case 'power':

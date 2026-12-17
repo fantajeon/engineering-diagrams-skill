@@ -110,5 +110,5 @@ test('each stock component has a distinct silhouette', () => {
     ),
   );
   assert.equal(new Set(drawings).size, 24);
-  for (const s of drawings) assert.doesNotMatch(s, /NaN|undefined/);
+  for (const s of drawings) assert.doesNotMatch(s, /NaN|undefined|stroke="[0-9.]|stroke-width="#/);
 });
