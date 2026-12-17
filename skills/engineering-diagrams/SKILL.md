@@ -5,12 +5,17 @@ description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·
 
 # Engineering diagrams
 
-Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built-ins. No build dependencies or runtime network. Reply in the user's language.
+Use the directory containing this file as `SKILL`. Use Node.js 20+ for scripts/build.mjs. The installed skill includes the React 19 UI bundle in kit/react-ui.js. No npm install, server or network is needed to generate and open diagrams. Reply in the user's language.
 
 ## Keep one working file
 
 - Update the existing HTML in place. For Signal Sheet use the same Signal-Sheet.html path throughout. Do not deliver new HTML files for features, examples, reviews or revisions unless the user asks for separate files. Keep examples in the editor. Build any temporary checks outside the deliverables folder.
 - Reuse the open editor tab. Check its live review data, unsaved changes and active edits before changing the file. Preserve the current drawing, notes, artwork, personal library and frame ranges. Do not reload, navigate, replace the document or open a second working tab to show a revision. If a change to the file needs a refresh, leave that choice to the user. Saving a file does not update code already running in a tab.
+
+## React editor
+
+- Use the bundled kit/react-ui.js for ordinary builds. For UI development, edit src/editor.jsx in the full repository, not the generated bundle. Run npm ci, npm run build:ui, npm run check:ui and npm test at the repository root. Ship the compiled file with the skill. Never put npm packages, private saved drawings or personal libraries into the distribution.
+- React owns the editor shell, toolbar, timeline transport, lesson inputs, interactive sidebar and explanation card. Keep SVG rendering and annotation tools in kit/editor.js and kit/diagram.mjs. Use the controller actions for edits and playback. Check a saved HTML by reopening it without network access.
 
 ## Personal components
 

@@ -37,6 +37,7 @@ const project = normalize(
 );
 validate(project, icons);
 const html = read('editor.html')
+  .replace('/* REACT_UI */', () => read('react-ui.js'))
   .replace(
     '/* KIT */',
     () =>

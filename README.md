@@ -1,6 +1,6 @@
 # Engineering Diagrams · Signal Sheet
 
-`engineering-diagrams`는 하드웨어 구조, 알고리즘, 수학 함수를 **브라우저에서 직접 조작할 수 있는 도면**으로 만드는 스킬입니다. 편집기와 예제가 HTML 파일 하나에 들어 있어, 파일을 만든 뒤에는 인터넷이나 별도 서버 없이 열 수 있습니다.
+`engineering-diagrams`는 하드웨어 구조, 알고리즘, 수학 함수를 **브라우저에서 직접 조작할 수 있는 도면**으로 만드는 스킬입니다. React 19로 만든 편집기와 예제가 HTML 파일 하나에 들어 있어, 파일을 만든 뒤에는 인터넷이나 별도 서버 없이 열 수 있습니다.
 
 ## 설치와 실행
 
@@ -24,7 +24,7 @@ npx skills add fantajeon/engineering-diagrams-skill --skill engineering-diagrams
 
 ### 방법 2. 저장소에서 편집기 직접 실행
 
-아래 명령은 **환기 장치 조작 패널**을 첫 화면으로 하는 HTML을 만듭니다. 빌드에는 Node.js 내장 모듈만 사용하므로 `npm install`은 필요 없습니다.
+아래 명령은 **환기 장치 조작 패널**을 첫 화면으로 하는 HTML을 만듭니다. 저장소에 React UI 번들이 포함되어 있어 예제를 만들 때는 `npm install`이 필요 없습니다.
 
 ```sh
 git clone https://github.com/fantajeon/engineering-diagrams-skill.git
@@ -71,3 +71,19 @@ node skills/engineering-diagrams/scripts/build.mjs list
 - **모션 SVG**: 타임라인의 전체 동작을 12fps로 재생합니다. 마우스로 직접 조작한 과정은 녹화하지 않습니다.
 
 빌드 명령은 HTML과 함께 `.svg`, `.motion.svg` 파일도 만듭니다. 단계형 예제에서 빌드한 정적 SVG는 마지막 단계를 보여 줍니다. 특정 단계가 필요하면 HTML에서 그 단계로 이동한 뒤 **SVG 내보내기**를 누르세요. 도면에 적용하지 않은 주석과 설명 팝업은 SVG에 포함되지 않습니다.
+
+## React 편집기 개발
+
+화면 구성과 입력 처리는 [src/editor.jsx](src/editor.jsx), SVG 도면과 타임라인 계산은 [kit/diagram.mjs](skills/engineering-diagrams/kit/diagram.mjs)에 있습니다. [kit/editor.js](skills/engineering-diagrams/kit/editor.js)는 React와 도면 엔진을 연결하고 부품 편집, 주석, 파일 저장을 처리합니다.
+
+React UI를 수정할 때만 저장소 루트에서 다음 명령을 실행하세요.
+
+```sh
+npm ci
+npm run build:ui
+npm run check:ui
+npm test
+node skills/engineering-diagrams/scripts/build.mjs "퀵 정렬" out/preview
+```
+
+`out/preview.html`을 열어 변경 사항을 확인하세요. `npm run build:ui`는 React와 React DOM을 포함한 `skills/engineering-diagrams/kit/react-ui.js`를 생성합니다. 배포할 때는 JSX 소스와 번들을 함께 커밋하세요. HTML을 열 때 CDN이나 개발 서버에 연결하지 않습니다.

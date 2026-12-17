@@ -16,13 +16,19 @@
 body.present #lanes{display:none}
 @media(max-width:1050px){#timeline{--cols:116px minmax(0,1fr) 142px;padding:9px}#transport,.lane{gap:6px}.readout{gap:4px}.lane button{font-size:11px;padding:3px 1px}}
 @media(max-width:780px){#timeline{--cols:78px minmax(0,1fr) 84px}#transport{grid-template-columns:1fr 1fr}#transport .track{grid-column:1/-1;width:calc(100% - 162px);justify-self:center;margin:0 0 6px}#phase{display:none}#lanes{max-height:95px}.lane .spanText{font-size:11px}.lane button{padding:2px}#timeline .tools{gap:1px}}
+
+  #controlMode{border-color:#78a8a3}#controlMode[aria-pressed=true]{color:white;background:#006f65}
+  @media(min-width:781px){#resetControls{display:none}} @media(max-width:780px){#resetPanel{display:none}}
+  #stage{position:relative}#readoutCard{position:absolute;z-index:6;background:white;box-shadow:0 6px 24px #16304229;border:1px solid #b8ccd5;border-top:4px solid #00796f;border-radius:8px;padding:14px 16px;width:min(345px,94%);max-height:65%;overflow:auto;overflow-wrap:anywhere}#readoutCard p{white-space:pre-wrap;margin:10px 0 0;line-height:1.65}#readoutCard strong{font-size:17px}#readoutCard button{padding:4px 9px}
+  #controlConfig select,#controlConfig textarea,#controlConfig input:not([type=checkbox]){width:100%}#controlConfig output{display:block;color:#ae3910;margin:8px 0}#controlConfig .row{justify-content:flex-end;margin-top:12px}
+  #paper [data-quick-cell]{cursor:pointer}#paper [data-quick-cell]:hover rect,#paper [data-act]:hover>rect:first-child,#paper [data-act]:focus-visible>rect:first-child{stroke:#068f80;stroke-width:3px}#paper [data-act]{cursor:pointer;outline:none}#paper [data-act=lift]{cursor:ns-resize}#paper [data-act=turn]{cursor:grab}
+  .controlRow{border-bottom:1px solid #dae4ea;padding:13px 0;display:grid;gap:9px}.controlRow strong{font-size:15px}.controlRow output{color:#006d63;font-weight:650;font-variant-numeric:tabular-nums}.controlRow label{font-size:13px}.stepKnob{width:103px;touch-action:none;cursor:grab;display:block;outline-offset:1px}.stepKnob:focus-visible{outline:2px solid #00796f}.handStation{display:flex;justify-content:space-evenly;align-items:center;padding:8px 0;margin-block:8px;background:#f1f6f8;border-radius:7px}.handStation input[type=range]{writing-mode:vertical-lr;direction:rtl;height:103px;width:26px;touch-action:none}.handStation output{text-align:center;display:block;font-weight:650;color:#006b62;font-variant-numeric:tabular-nums}.handStation label{text-align:center;font-size:12px;color:#455d70}.handStation>div{display:grid;justify-items:center}.controlRow .handStation{margin:0}.controlRow .handStation input[type=range]{height:90px}#controlStatus{white-space:normal}body.present .stagehead>#controlMode{display:inline-flex}
+  @media(max-width:1100px){.stagehead{flex-wrap:wrap;gap:3px}.stagehead button{padding:6px}}
+
+#panelTools:not([hidden]){display:contents}
 </style></head><body>
-<header><strong class="logo"><span id="logo"></span>Signal Sheet</strong><select id="template" aria-label="예제 선택"></select><span id="saved"></span><span class="grow"></span><button id="save" data-icon="file-code">HTML 저장</button><button id="motion" data-icon="player-play">모션 SVG</button><button id="svg" class="primary" data-icon="download">SVG 내보내기</button></header>
-<main><aside><nav id="tabs"></nav><div id="panel"></div><section id="markPanel" hidden></section><div class="info" id="summary"></div></aside>
-<section id="stage"><div class="stagehead"><button class="flat" id="undo" data-icon="arrow-back-up" title="실행 취소"></button><button class="flat" id="redo" data-icon="arrow-forward-up" title="다시 실행"></button><span class="sep"></span><button id="connect" data-icon="link">연결</button><button id="annotate" data-icon="message-plus">주석</button><button id="straight" data-icon="line">직선</button><button id="bezier" data-icon="vector-bezier-2">베지어</button><button id="picture" data-icon="photo-plus">사진</button><span class="grow"></span><button class="flat" id="minus" data-icon="minus" title="축소"></button><button class="flat num" id="fit" title="화면에 맞춤">100%</button><button class="flat" id="plus" data-icon="plus" title="확대"></button><span class="sep"></span><button id="present" class="flat" data-icon="arrows-maximize" title="발표 화면 전환"></button></div>
-<div id="workspace"><div id="paper"></div></div><div id="inspect"></div>
-<div id="timeline"><div id="transport"><div class="playTools"><div class="tools"><button class="flat" id="prev" data-icon="player-skip-back" title="이전 프레임"></button><button id="play" class="primary" title="재생 또는 정지"></button><button class="flat" id="next" data-icon="player-skip-forward" title="다음 프레임"></button></div><span id="phase"></span></div><div class="track grow"><div id="marks" class="marks"></div><input id="frame" type="range" min="0" value="0" aria-label="프레임"></div><div class="row readout"><span id="counter" class="num"></span><select id="speed" aria-label="재생 배속"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div></div><div id="lanes" role="region" aria-label="주석 구간"></div></div>
-<div id="status" class="status" role="status" aria-live="polite">블록을 끌어 이동하거나 연결선을 선택해 전송 순서를 바꾸세요.</div></section></main>
+<div id="app"></div>
+<dialog id="controlConfig" aria-labelledby="configTitle"></dialog>
 <dialog id="dialog"><form id="noteForm"><h2>주석 작성</h2><div id="noteInfo" class="dim"></div><label for="comment">수정 의견</label><textarea id="comment" required rows="4" maxlength="3000"></textarea><div id="pointTime"></div><div id="patch"></div><button type="button" class="wide spaced" id="attachPhoto">사진 첨부 및 배치</button><div class="row spaced"><button type="button" id="cancel">취소</button><span class="grow"></span><button class="primary">주석 저장</button></div></form></dialog>
 <input type="file" hidden accept="image/png,image/jpeg,image/webp" id="photoFile"><input id="pickFiles" type="file" accept=".svg,.json" multiple hidden><input id="pickFolder" type="file" webkitdirectory multiple hidden>
 <input id="import" hidden type="file" accept=".json,application/json">
@@ -31,6 +37,7 @@ body.present #lanes{display:none}
 <script type="application/json" id="library">LIBRARY_DATA</script>
 <script type="application/json" id="reviewData"></script>
 <script type="module">
+/* REACT_UI */
 /* KIT */
 /* EDITOR */
 </script></body></html>
