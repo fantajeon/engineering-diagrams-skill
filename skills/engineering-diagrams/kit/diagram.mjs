@@ -719,6 +719,124 @@ export const examples = {
   ...mathExamples,
   '빈 도면': normalize({ nodes: [] }),
 };
+export function validateMark(mark) {
+  const coord = (v) => Number.isFinite(v) && Math.abs(v) <= 100000;
+  if (!mark || (!mark.path && !mark.photo)) throw Error('선 또는 사진이 필요합니다.');
+  const { path: p, photo: q } = mark;
+  if (
+    p &&
+    (!Array.isArray(p.points) ||
+      ![2, 4].includes(p.points.length) ||
+      p.points.some((pair) => !Array.isArray(pair) || pair.length !== 2 || !pair.every(coord)) ||
+      !/^#[0-9a-f]{6}$/i.test(p.color) ||
+      !coord(p.width) ||
+      p.width < 1 ||
+      p.width > 20 ||
+      typeof p.arrow !== 'boolean' ||
+      typeof p.dash !== 'boolean')
+  )
+    throw Error('주석 선의 좌표와 스타일을 확인하세요.');
+  if (
+    q &&
+    (![q.x, q.y, q.w, q.h, q.opacity].every(coord) ||
+      q.w < 8 ||
+      q.h < 8 ||
+      q.opacity < 0.05 ||
+      q.opacity > 1 ||
+      !['meet', 'slice'].includes(q.fit) ||
+      !/^x(Min|Mid|Max)Y(Min|Mid|Max)$/.test(q.align) ||
+      typeof q.src !== 'string' ||
+      q.src.length > 5500000 ||
+      !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(q.src))
+  )
+    throw Error('사진의 형식, 크기 또는 위치를 확인하세요.');
+}
+export function markName(m) {
+  return [m.path ? (m.path.points.length === 4 ? '베지어 곡선' : '직선') : '', m.photo ? '사진' : '']
+    .filter(Boolean)
+    .join(' + ');
+}
+export function drawMark(m, editing = false) {
+  validateMark(m);
+  const { path: p, photo: q } = m;
+  let body = '';
+  if (q) {
+    body += `<image x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" opacity="${q.opacity}" preserveAspectRatio="${q.align} ${q.fit}" href="${q.src}"/>`;
+    if (editing)
+      body += rect(
+        q.x,
+        q.y,
+        q.w,
+        q.h,
+        'transparent',
+        0,
+        'stroke="#00796f" stroke-dasharray="6 4" stroke-width="1.6" data-handle="photo" cursor="move"',
+      );
+  }
+  if (p) {
+    const a = p.points,
+      d =
+        'M' +
+        a[0].join(' ') +
+        (a.length === 4 ? ' C' : ' L') +
+        a
+          .slice(1)
+          .map((pair) => pair.join(' '))
+          .join(' ');
+    body += line(d, p.color, p.width, p.dash ? 'stroke-dasharray="9 6"' : '');
+    if (p.arrow) {
+      const [x, y] = a.at(-1),
+        [u, v] =
+          a
+            .slice(0, -1)
+            .reverse()
+            .find(([a, b]) => a !== x || b !== y) ?? a[0];
+      body += `<path transform="translate(${x} ${y}) rotate(${(Math.atan2(y - v, x - u) * 180) / Math.PI}) scale(${0.8 + p.width / 9})" d="M2 0L-13 -7L-10 0L-13 7Z" fill="${p.color}"/>`;
+    }
+    if (editing) {
+      body += line(d, 'transparent', Math.max(19, p.width + 8), 'cursor="move" data-handle="path"');
+      if (a.length === 4)
+        body += line(
+          `M${a[0]}L${a[1]}M${a[2]}L${a[3]}`,
+          '#385872',
+          1.5,
+          'stroke-dasharray="4 4" pointer-events="none"',
+        );
+      body += a
+        .map(
+          ([x, y], i) =>
+            `<circle data-handle="p${i}" cx="${x}" cy="${y}" r="7.5" cursor="grab" fill="${!i || i === a.length - 1 ? 'white' : '#ffbe4b'}" stroke="#184360" stroke-width="2"/>`,
+        )
+        .join('');
+    }
+  }
+  if (editing && q)
+    body += [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ]
+      .map(([u, v], i) =>
+        rect(
+          q.x + u * q.w - 6,
+          q.y + v * q.h - 6,
+          12,
+          12,
+          'white',
+          2,
+          `data-handle="r${i}" stroke="#00796f" stroke-width="2" cursor="${i === 0 || i === 3 ? 'nwse' : 'nesw'}-resize"`,
+        ),
+      )
+      .join('');
+  return body;
+}
+function placedMarks(d) {
+  return (d.artwork ?? [])
+    .map((a) => `<g id="placed-${a.id}" pointer-events="none">${drawMark(a.mark)}</g>`)
+    .join('');
+}
+
 export function validate(d, icons) {
   if (d.study) {
     if (d.study.kind === 'math') mathModel(d.study);
@@ -773,8 +891,15 @@ export function validate(d, icons) {
       e.step > 200
     )
       throw Error('연결 대상 또는 단계 오류: ' + e.id);
+  const placements = new Set();
+  for (const a of d.artwork ?? []) {
+    if (!key(a.id) || placements.has(a.id)) throw Error('도면 배치 ID 오류');
+    placements.add(a.id);
+    validateMark(a.mark);
+  }
   for (const a of d.notes) {
     unique(a.id);
+    if (a.mark) validateMark(a.mark);
     if (
       typeof a.text !== 'string' ||
       !a.patch ||
@@ -1525,5 +1650,5 @@ export function render(d, icons, license, isAnimated = false, view = null, frame
     text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}${placedMarks(d)}</svg>`;
 }

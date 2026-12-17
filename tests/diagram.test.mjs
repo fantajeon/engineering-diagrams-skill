@@ -209,3 +209,98 @@ test('heap array and tree agree after repeated insertion', () => {
   assert.equal(a[0], 14);
   for (let j = 1; j < a.length; j++) assert.ok(a[Math.floor((j - 1) / 2)] >= a[j]);
 });
+import { drawMark, validateMark } from '../skills/engineering-diagrams/kit/diagram.mjs';
+const stroke = {
+  points: [
+    [12, 31],
+    [52, 140],
+    [77, 94],
+    [101, 60],
+  ],
+  color: '#be3c18',
+  width: 3,
+  dash: true,
+  arrow: true,
+};
+const photo = {
+  x: 61,
+  y: 25,
+  w: 144,
+  h: 98,
+  fit: 'slice',
+  align: 'xMaxYMid',
+  opacity: 0.75,
+  ratio: 1,
+  src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/XOkAAAAASUVORK5CYII=',
+};
+test('line and cubic path use exact coordinates, editor handles are not exported', () => {
+  assert.match(drawMark({ path: stroke }), /M12 31 C52 140 77 94 101 60/);
+  assert.match(
+    drawMark({
+      path: {
+        ...stroke,
+        points: [
+          [5, 11],
+          [55, 72],
+        ],
+      },
+    }),
+    /M5 11 L55 72/,
+  );
+  assert.match(drawMark({ path: stroke }, true), /data-handle="p2"/);
+  assert.doesNotMatch(drawMark({ path: stroke }), /data-handle/);
+});
+test('private notes stay out of SVG, applied artwork survives note deletion', () => {
+  const d = structuredClone(demo),
+    mark = { path: stroke, photo };
+  d.notes.push({
+    id: 'review_file',
+    x: 2,
+    y: 2,
+    dx: 2,
+    dy: 2,
+    text: 'private note',
+    target: '',
+    rev: 1,
+    frame: 18,
+    base: {},
+    patch: {},
+    mark,
+  });
+  validate(d, icons);
+  for (const motion of [false, true])
+    assert.doesNotMatch(render(d, icons, license, motion), /<image|private note|data:image|#be3c18/);
+  d.artwork = [{ id: 'review_file', mark }];
+  d.notes = [];
+  validate(d, icons);
+  for (const motion of [false, true]) {
+    const v = render(d, icons, license, motion);
+    assert.match(
+      v,
+      /<image x="61" y="25" width="144" height="98" opacity="0.75" preserveAspectRatio="xMaxYMid slice"/,
+    );
+    assert.doesNotMatch(v, /data-handle|private note/);
+  }
+});
+test('forbid remote images, active SVG, invalid pixels, untrusted paths and style injection', () => {
+  for (const src of [
+    'https://example.org/a.png',
+    'file:///a.jpg',
+    'data:image/svg+xml;base64,AAAA',
+    'data:image/png;base64,ABC" onload="x',
+  ])
+    assert.throws(() => validateMark({ photo: { ...photo, src } }));
+  assert.throws(() => validateMark({ photo: { ...photo, w: -1 } }));
+  assert.throws(() =>
+    validateMark({
+      path: {
+        ...stroke,
+        points: [
+          [5, 7],
+          [NaN, 8],
+        ],
+      },
+    }),
+  );
+  assert.throws(() => validateMark({ path: { ...stroke, color: 'red" onclick="x' } }));
+});

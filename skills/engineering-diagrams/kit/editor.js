@@ -158,7 +158,9 @@ function paint(view) {
   }
   if (showNotes && !document.body.classList.contains('present'))
     doc.notes.forEach((a, i) => {
-      if (a.done === a.rev) return;
+      if (a.done === a.rev || markup?.id === a.id) return;
+      if (a.mark && a.placed !== a.rev)
+        overlay += `<g data-preview="${a.id}" pointer-events="none">${drawMark(a.mark)}</g>`;
       const target = item(a.target);
       if (target && !layerOf(target).show) return;
       const x = target?.x != null ? target.x + a.dx : a.x,
@@ -168,6 +170,10 @@ function paint(view) {
   $('paper').innerHTML = s.replace(/<\/svg>$/, () => overlay + '</svg>');
   svg = $('paper').firstElementChild;
   svg.pauseAnimations();
+  if (!document.body.classList.contains('present') && showNotes)
+    for (const a of doc.notes)
+      if (a.mark && a.done !== a.rev && a.placed !== a.rev)
+        $('placed-' + a.id)?.setAttribute('visibility', 'hidden');
   if (n?.from) svg.querySelector(`[data-item="${n.id}"] path`)?.setAttribute('stroke', '#d1ece7');
   $('frame').max = tl.frames - 1;
   $('marks').innerHTML =
@@ -199,8 +205,11 @@ function setMode(v) {
   mode = v;
   startId = '';
   $('paper').classList.toggle('pick', !!mode);
-  for (const k of ['connect', 'annotate']) $(k).classList.toggle('active', mode === k);
+  for (const k of ['connect', 'annotate', 'straight', 'bezier'])
+    $(k).classList.toggle('active', mode === k);
   if (v) play(false);
+  if (toolNames[v])
+    return notify(toolNames[v] + ' 주석: 시작점에서 끝점까지 끌어 주세요. Esc로 취소합니다.');
   notify(
     v === 'connect'
       ? '출발 블록과 도착 블록을 차례로 클릭하세요.'
@@ -913,6 +922,489 @@ function editLayer(id, k) {
     true,
   );
 }
+let markup = null,
+  gesture = null,
+  photoRequest = null;
+const toolNames = { straight: '직선', bezier: '베지어 곡선', picture: '사진' };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function bounds() {
+  const b = svg.viewBox.baseVal;
+  return { x: b.x, y: b.y, w: b.width, h: b.height };
+}
+function newNote(x, y) {
+  return {
+    id: uid(),
+    x,
+    y,
+    dx: x,
+    dy: y,
+    target: '',
+    layer: '',
+    frame,
+    rev: 0,
+    text: '',
+    base: {},
+    patch: {},
+  };
+}
+function makePath(start, end, curve) {
+  const [x, y] = start,
+    [u, v] = end,
+    dx = u - x,
+    dy = v - y,
+    b = bounds(),
+    points = [start];
+  if (curve) {
+    const bend = clamp(Math.hypot(dx, dy) * 0.3, 40, 155);
+    for (const t of [1 / 3, 2 / 3])
+      points.push([
+        round(clamp(x + dx * t, b.x + 7, b.x + b.w - 7)),
+        round(clamp(y + dy * t + (t < 0.5 ? -bend : bend), b.y + 7, b.y + b.h - 7)),
+      ]);
+  }
+  points.push(end);
+  return { points, color: '#cd4d20', width: 4, arrow: true, dash: false };
+}
+function startMark(note) {
+  play(false);
+  mode = '';
+  startId = '';
+  tab = 3;
+  showNotes = true;
+  selection = '';
+  markup = structuredClone(note);
+  markup.mark ??= {};
+  markup.keep = true;
+  document.body.classList.add('placing');
+  $('paper').classList.remove('pick');
+  $('markPanel').hidden = false;
+  for (const b of document.querySelectorAll(
+    'header button,header select,.stagehead button:not(#fit):not(#plus):not(#minus)',
+  )) {
+    b.disabled = true;
+    b.classList.remove('active');
+  }
+  paint();
+  markForm();
+  notify('도면에서 끌어 배치하세요. 숫자로도 위치를 바꿀 수 있습니다.');
+}
+function endMark() {
+  markup = null;
+  gesture = null;
+  document.body.classList.remove('placing');
+  $('markPanel').hidden = true;
+  $('markPanel').replaceChildren();
+  for (const b of document.querySelectorAll('header button,header select,.stagehead button'))
+    b.disabled = false;
+  refresh();
+}
+function liveMark() {
+  svg.querySelector('#editing-mark')?.remove();
+  if (!markup) return;
+  svg.insertAdjacentHTML(
+    'beforeend',
+    `<g id="editing-mark">${drawMark(markup.mark, !markup.clean)}</g>`,
+  );
+  const applied = $('placed-' + markup.id);
+  if (applied) applied.setAttribute('visibility', 'hidden');
+  for (const el of $('markPanel').querySelectorAll('[data-point]')) {
+    const [i, j] = el.dataset.point.split(',');
+    el.value = markup.mark.path.points[i][j];
+  }
+  for (const el of $('markPanel').querySelectorAll('[data-box]'))
+    el.value = markup.mark.photo[el.dataset.box];
+}
+function markForm() {
+  const a = markup,
+    { path: p, photo: q } = a.mark,
+    host = $('markPanel');
+  const box = (name, label) =>
+    `<label>${label}<input type="number" step="any" data-box="${name}" aria-label="사진 ${label}"></label>`;
+  const field = (i, j) =>
+    `<input type="number" step="any" data-point="${i},${j}" aria-label="${i + 1}번 점 ${j ? 'Y' : 'X'}">`;
+  const coords = p?.points
+    .map(
+      (v, i) =>
+        `<span class="dim">${i === 0 ? '시작' : i === p.points.length - 1 ? '끝' : '제어 ' + i}</span>${field(i, 0)}${field(i, 1)}`,
+    )
+    .join('');
+  host.innerHTML = `<div class="row"><strong class="grow">${markName(a.mark)}</strong><span class="num">${a.frame} f</span></div><textarea id="markText" class="spaced" rows="2" maxlength="3000" aria-label="주석 내용" placeholder="주석 내용 (선택)">${esc(a.text)}</textarea>
+ ${p ? `<h3>선과 제어점</h3><div class="row"><input type="color" id="pen" aria-label="선 색상" value="${p.color}"><label>굵기<input type="number" min="1" max="20" step="1" id="penW" value="${p.width}"></label><select id="pathType" aria-label="선 종류">${opt('2', '직선', String(p.points.length))}${opt('4', '베지어', String(p.points.length))}</select></div><div class="row spaced"><label><input type="checkbox" id="arrow" ${p.arrow ? 'checked' : ''}> 화살표</label><label><input type="checkbox" id="dash" ${p.dash ? 'checked' : ''}> 점선</label></div><div class="markCoords"><span></span><small>X</small><small>Y</small>${coords}</div>` : ''}
+ ${q ? `<h3>사진 위치와 크기</h3><div class="row">${box('x', 'X')}${box('y', 'Y')}</div><div class="row">${box('w', '너비')}${box('h', '높이')}</div><div class="row spaced"><label><input id="keep" type="checkbox" ${a.keep ? 'checked' : ''}> 비율 고정</label><select id="fitImage" aria-label="사진 맞춤">${opt('meet', '전체 보기', q.fit)}${opt('slice', '채우기', q.fit)}</select></div><div class="row spaced"><select class="grow" id="alignImage" aria-label="사진 정렬">${['YMin', 'YMid', 'YMax'].map((y, j) => ['xMin', 'xMid', 'xMax'].map((x, i) => opt(x + y, ['왼쪽 위', '가운데 위', '오른쪽 위', '왼쪽', '중앙', '오른쪽', '왼쪽 아래', '가운데 아래', '오른쪽 아래'][3 * j + i], q.align)).join('')).join('')}</select><button id="ratioReset">원본 비율</button></div><label class="row spaced">불투명도 <input type="range" min="5" max="100" value="${Math.round(q.opacity * 100)}" id="alpha" class="grow"><span id="alphaValue">${Math.round(q.opacity * 100)}%</span></label>` : ''}
+ <div class="row spaced"><button class="grow" id="choosePhoto">${q ? '사진 교체' : '사진 첨부'}</button>${p && q ? '<button id="noPhoto">사진 빼기</button>' : ''}${q && !p ? '<button id="addLine">선 추가</button>' : ''}</div>
+ <p class="dim">${p ? '흰 점은 끝점, 노란 점은 곡선 제어점입니다. ' : ''}${q ? '사진을 끌어 옮기고 모서리로 크기를 조절하세요. ' : ''}배치는 도면 좌표 기준입니다.</p>
+ <div class="markFooter stack"><button id="cleanView">${a.clean ? '조절점 표시' : '조절점 숨기기'}</button><div class="row"><button id="markCancel">취소</button><button class="primary grow" id="markSave">주석 저장</button></div></div>`;
+  $('markText').oninput = (e) => (a.text = e.target.value);
+  $('markCancel').onclick = () => {
+    endMark();
+    notify('배치를 취소했습니다.');
+  };
+  $('markSave').onclick = saveMark;
+  $('cleanView').onclick = () => {
+    a.clean = !a.clean;
+    $('cleanView').textContent = a.clean ? '조절점 표시' : '조절점 숨기기';
+    liveMark();
+  };
+  $('choosePhoto').onclick = () => choosePhoto('replace');
+  if (p) {
+    $('pen').oninput = (e) => {
+      p.color = e.target.value;
+      liveMark();
+    };
+    $('penW').onchange = (e) => {
+      p.width = clamp(Number(e.target.value), 1, 20);
+      e.target.value = p.width;
+      liveMark();
+    };
+    for (const key of ['arrow', 'dash'])
+      $(key).onchange = (e) => {
+        p[key] = e.target.checked;
+        liveMark();
+      };
+    $('pathType').onchange = (e) => {
+      p.points = makePath(p.points[0], p.points.at(-1), e.target.value === '4').points;
+      markForm();
+    };
+    for (const el of host.querySelectorAll('[data-point]'))
+      el.onchange = () => {
+        const [i, j] = el.dataset.point.split(','),
+          b = bounds();
+        if (el.value !== '')
+          p.points[i][j] = round(
+            clamp(+el.value, j === '0' ? b.x : b.y, j === '0' ? b.x + b.w : b.y + b.h),
+          );
+        liveMark();
+      };
+  }
+  if (q) {
+    $('keep').onchange = (e) => (a.keep = e.target.checked);
+    $('fitImage').onchange = (e) => {
+      q.fit = e.target.value;
+      liveMark();
+    };
+    $('alignImage').onchange = (e) => {
+      q.align = e.target.value;
+      liveMark();
+    };
+    $('alpha').oninput = (e) => {
+      q.opacity = +e.target.value / 100;
+      $('alphaValue').textContent = e.target.value + '%';
+      liveMark();
+    };
+    $('ratioReset').onclick = () => {
+      q.h = q.w / q.ratio;
+      containBox(q, true);
+      a.keep = true;
+      markForm();
+    };
+    if (p)
+      $('noPhoto').onclick = () => {
+        delete a.mark.photo;
+        markForm();
+      };
+    else
+      $('addLine').onclick = () => {
+        const b = bounds(),
+          x = q.x + q.w / 2,
+          y = q.y + q.h / 2;
+        a.mark.path = makePath([x, y], [x + (x > b.x + b.w / 2 ? -128 : 128), y], false);
+        markForm();
+      };
+    for (const el of host.querySelectorAll('[data-box]'))
+      el.onchange = () => {
+        if (el.value !== '') {
+          const k = el.dataset.box,
+            ratio = q.w / q.h;
+          q[k] = +el.value;
+          if (k === 'w' || k === 'h') {
+            q[k] = Math.max(8, q[k]);
+            if (a.keep) {
+              if (k === 'w') q.h = q.w / ratio;
+              else q.w = q.h * ratio;
+            }
+          }
+          containBox(q, a.keep);
+        }
+        liveMark();
+      };
+  }
+  liveMark();
+}
+function containBox(q, keep) {
+  const b = bounds();
+  if (keep) {
+    const scale = Math.min(1, b.w / q.w, b.h / q.h);
+    q.w *= scale;
+    q.h *= scale;
+  }
+  q.w = round(clamp(q.w, 8, b.w));
+  q.h = round(clamp(q.h, 8, b.h));
+  q.x = round(clamp(q.x, b.x, b.x + b.w - q.w));
+  q.y = round(clamp(q.y, b.y, b.y + b.h - q.h));
+}
+function choosePhoto(source) {
+  photoRequest = source;
+  $('photoFile').value = '';
+  $('photoFile').click();
+}
+$('photoFile').onchange = async (e) => {
+  const file = e.target.files[0],
+    request = photoRequest,
+    owner = markup;
+  if (!file) return;
+  let bitmap;
+  try {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024)
+      throw Error('PNG, JPEG, WebP 사진을 20MB 이하로 선택하세요.');
+    notify('사진을 준비하고 있습니다.');
+    bitmap = await createImageBitmap(file);
+    const ratio = bitmap.width / bitmap.height;
+    if (ratio < 0.03 || ratio > 32) throw Error('가로세로 비율이 너무 큽니다. 사진을 잘라 주세요.');
+    const canvas = document.createElement('canvas'),
+      scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    let src = canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92);
+    if (src.length > 4500000) src = canvas.toDataURL('image/webp', 0.85);
+    if (src.length > 5500000) throw Error('사진을 더 작은 해상도로 저장해 주세요.');
+    const b = bounds(),
+      base = request === 'replace' ? markup : request === 'attach' ? draft : null,
+      old = base?.mark?.photo,
+      w = Math.min(260, 180 * ratio),
+      h = w / ratio,
+      cx = base?.x ?? b.x + b.w / 2,
+      cy = base?.y ?? b.y + b.h / 2;
+    const photo = {
+      x: cx - w / 2,
+      y: cy - h / 2,
+      w,
+      h,
+      opacity: 1,
+      align: 'xMidYMid',
+      fit: 'meet',
+      ...old,
+      src,
+      ratio,
+    };
+    containBox(photo, true);
+    if (request === 'replace') {
+      if (!markup || markup !== owner) return;
+      markup.mark.photo = photo;
+      markup.clean = false;
+      markForm();
+    } else {
+      const a = base ?? newNote(cx, cy);
+      if (request === 'attach') {
+        a.anchor = true;
+        a.text = $('comment').value.trim();
+        readPatch(a);
+        $('dialog').close();
+      }
+      a.mark = { ...a.mark, photo };
+      startMark(a);
+    }
+    notify('사진을 끌어 위치를 정한 다음 주석 저장을 누르세요.');
+  } catch (error) {
+    notify(error.message, true);
+    if ($('dialog').open) $('noteInfo').textContent = error.message;
+  } finally {
+    bitmap?.close();
+  }
+};
+function readPatch(a) {
+  const n = item(a.target);
+  if (!n) return;
+  const patch = {};
+  if ($('newLabel').value.trim()) patch[n.from ? 'label' : 'name'] = $('newLabel').value.trim();
+  if ($('newColor').value) patch.color = $('newColor').value;
+  if ($('newStep')?.value) patch.step = Number($('newStep').value);
+  if ($('newDetail')?.value) patch[n.bits ? 'bits' : 'detail'] = $('newDetail').value;
+  a.patch = patch;
+  a.base = Object.fromEntries(Object.keys(patch).map((k) => [k, n[k]]));
+}
+function saveMark() {
+  const a = structuredClone(markup);
+  delete a.keep;
+  delete a.clean;
+  const { photo: q, path: p } = a.mark;
+  if (!a.target && !a.anchor) {
+    const [x, y] = p ? p.points[0] : [q.x, q.y];
+    a.x = a.dx = x;
+    a.y = a.dy = y;
+  }
+  const old = doc.notes.find((n) => n.id === a.id);
+  a.text = a.text.trim() || markName(a.mark);
+  if (old && old.text === a.text && JSON.stringify(old.mark) === JSON.stringify(a.mark)) {
+    endMark();
+    return notify('주석에 변경이 없습니다.');
+  }
+  a.rev++;
+  a.reply = '';
+  try {
+    validateMark(a.mark);
+  } catch (e) {
+    return notify(e.message, true);
+  }
+  endMark();
+  commit(
+    () => {
+      if (old) doc.notes[doc.notes.indexOf(old)] = a;
+      else doc.notes.push(a);
+    },
+    '주석으로 저장했습니다. 도면과 SVG에도 넣으려면 해당 주석의 도면에 적용을 누르세요.',
+    true,
+  );
+  $('panel').querySelector(`[data-note="${a.id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+function markStart(e, p) {
+  const b = bounds(),
+    a = [round(p.x), round(p.y)];
+  if (markup) {
+    const h = e.target.closest('[data-handle]')?.dataset.handle;
+    if (!h) return;
+    gesture = { h, a, initial: structuredClone(markup.mark) };
+  } else {
+    gesture = { h: 'draw', a, curve: mode === 'bezier' };
+  }
+  $('paper').setPointerCapture(e.pointerId);
+  e.preventDefault();
+}
+function markMove(e) {
+  const { h, a, initial, curve } = gesture,
+    b = bounds(),
+    pt = point(e),
+    x = round(clamp(pt.x, b.x, b.x + b.w)),
+    y = round(clamp(pt.y, b.y, b.y + b.h)),
+    dx = x - a[0],
+    dy = y - a[1];
+  if (h === 'draw') {
+    gesture.stroke = makePath(a, [x, y], curve);
+    svg.querySelector('#rubber')?.remove();
+    svg.insertAdjacentHTML(
+      'beforeend',
+      `<g id="rubber">${drawMark({ path: gesture.stroke }, true)}</g>`,
+    );
+    return;
+  }
+  const q = markup.mark.photo,
+    old = initial.photo,
+    p = markup.mark.path;
+  if (h === 'photo') {
+    q.x = old.x + dx;
+    q.y = old.y + dy;
+    containBox(q, false);
+  } else if (h[0] === 'r') {
+    const i = Number(h[1]),
+      right = i % 2,
+      bottom = i > 1,
+      ox = old.x + (right ? 0 : old.w),
+      oy = old.y + (bottom ? 0 : old.h),
+      maxW = right ? b.x + b.w - ox : ox - b.x,
+      maxH = bottom ? b.y + b.h - oy : oy - b.y;
+    let w = clamp((right ? 1 : -1) * (x - ox), 8, maxW),
+      height = clamp((bottom ? 1 : -1) * (y - oy), 8, maxH);
+    if (markup.keep) {
+      const ratio = old.w / old.h;
+      w = clamp(Math.max(w, height * ratio), Math.max(8, 8 * ratio), Math.min(maxW, maxH * ratio));
+      height = w / ratio;
+    }
+    Object.assign(q, {
+      x: round(ox - (right ? 0 : w)),
+      y: round(oy - (bottom ? 0 : height)),
+      w: round(w),
+      h: round(height),
+    });
+  } else if (h === 'path') {
+    const xs = initial.path.points.map((v) => v[0]),
+      ys = initial.path.points.map((v) => v[1]),
+      tx = clamp(dx, b.x - Math.min(...xs), b.x + b.w - Math.max(...xs)),
+      ty = clamp(dy, b.y - Math.min(...ys), b.y + b.h - Math.max(...ys));
+    p.points = initial.path.points.map(([u, v]) => [round(u + tx), round(v + ty)]);
+  } else p.points[Number(h[1])] = [x, y];
+  liveMark();
+}
+function markFinish(e) {
+  const g = gesture;
+  if (!g) return;
+  const b = bounds();
+  if (e.type === 'pointercancel') {
+    gesture = null;
+    svg.querySelector('#rubber')?.remove();
+    if (markup) {
+      markup.mark = g.initial;
+      liveMark();
+    }
+    return;
+  }
+  markMove(e);
+  gesture = null;
+  if (g.h !== 'draw') return;
+  const [x, y] = g.a,
+    [u, v] = g.stroke.points.at(-1);
+  if (Math.hypot(u - x, v - y) < 8)
+    g.stroke = makePath([x, y], [x + (x > b.x + b.w / 2 ? -180 : 180), y], g.curve);
+  startMark({ ...newNote(x, y), mark: { path: g.stroke } });
+}
+function applyMark(a) {
+  if (!a?.mark) return;
+  commit(
+    () => {
+      if (a.target && (!item(a.target) || locked(item(a.target))))
+        throw Error('주석 대상의 잠금 또는 삭제 상태를 확인하세요.');
+      doc.artwork ??= [];
+      const i = doc.artwork.findIndex((v) => v.id === a.id),
+        entry = { id: a.id, mark: structuredClone(a.mark) };
+      if (i < 0) doc.artwork.push(entry);
+      else doc.artwork[i] = entry;
+      if (!Object.keys(a.patch).length) {
+        a.done = a.rev;
+        a.doneText = a.text;
+      }
+      a.placed = a.rev;
+      a.reply = '도면에 배치했습니다.';
+    },
+    '배치가 적용됐습니다. 모든 프레임과 SVG에 포함됩니다.',
+    true,
+  );
+}
+function unplace(id) {
+  commit(
+    () => {
+      doc.artwork = doc.artwork.filter((x) => x.id !== id);
+      const a = doc.notes.find((x) => x.id === id);
+      if (a) {
+        delete a.placed;
+        delete a.done;
+        a.reply = '도면에서 뺐습니다.';
+      }
+    },
+    '도면에서 배치를 제거했습니다.',
+    true,
+  );
+}
+function markButtons(a) {
+  if (!a.mark) return '';
+  const placed = doc.artwork?.some((x) => x.id === a.id);
+  return `<small>${markName(a.mark)}${placed ? ' · 도면에 배치됨' : ' · 주석 전용'}</small>${a.mark.photo ? `<img alt="첨부한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced wrap">${a.placed !== a.rev ? btn('placeMark', '도면에 적용', null, 'primary') : ''}${placed ? btn('unplace', '도면에서 빼기') : ''}</div>`;
+}
+function detachedMarks() {
+  return (doc.artwork ?? [])
+    .filter((x) => !doc.notes.some((a) => a.id === x.id))
+    .map(
+      (a) =>
+        `<div class="note" data-note="${a.id}"><small>${markName(a.mark)} · 도면에 배치됨</small>${a.mark.photo ? `<img alt="배치한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced">${btn('recover', '주석으로 열기')}${btn('unplace', '도면에서 빼기')}</div></div>`,
+    )
+    .join('');
+}
+$('attachPhoto').onclick = () => choosePhoto('attach');
+$('picture').onclick = () => {
+  play(false);
+  setMode('');
+  choosePhoto('new');
+};
+for (const k of ['straight', 'bezier']) $(k).onclick = () => setMode(mode === k ? '' : k);
+
 let draft;
 function annotate(x, y, target, existing) {
   play(false);
@@ -952,25 +1444,17 @@ function annotate(x, y, target, existing) {
 }
 $('noteForm').onsubmit = (e) => {
   e.preventDefault();
-  const n = item(draft.target),
-    a = draft,
-    patch = {};
+  const a = draft,
+    previous = JSON.stringify(a.patch);
   if (!$('comment').value.trim()) return $('comment').focus();
-  if (n) {
-    if ($('newLabel').value.trim()) patch[n.from ? 'label' : 'name'] = $('newLabel').value.trim();
-    if ($('newColor').value) patch.color = $('newColor').value;
-    if ($('newStep')?.value) patch.step = Number($('newStep').value);
-    if ($('newDetail')?.value) patch[n.bits ? 'bits' : 'detail'] = $('newDetail').value;
-  }
+  readPatch(a);
   const comment = $('comment').value.trim();
-  if (a.text === comment && JSON.stringify(a.patch) === JSON.stringify(patch)) {
+  if (a.text === comment && JSON.stringify(a.patch) === previous) {
     $('dialog').close();
     return notify('주석에 변경이 없습니다.');
   }
   a.text = comment;
   a.rev++;
-  a.patch = patch;
-  a.base = Object.fromEntries(Object.keys(patch).map((k) => [k, n[k]]));
   a.reply = '';
   tab = 3;
   showNotes = true;
@@ -991,13 +1475,14 @@ $('noteForm').onsubmit = (e) => {
 function reviewPanel(p) {
   const pending = doc.notes.filter((a) => a.done !== a.rev);
   p.innerHTML =
-    `<div class="row"><strong class="grow">미반영 ${pending.length}건</strong>${btn('pins', showNotes ? '핀 숨기기' : '핀 표시', showNotes ? 'eye' : 'eye-off', 'flat')}</div><div class="stack spaced"><button class="primary" data-action="apply">피드백 적용</button><button data-action="export">변경분 JSON 저장</button><button data-action="import">수정본 JSON 열기</button></div><p class="dim">지정한 수정안만 바로 적용합니다. 이 탭에서 에이전트에게 주석 반영을 요청하거나 변경분 JSON을 전달하세요.</p>` +
+    `<div class="row"><strong class="grow">미반영 ${pending.length}건</strong>${btn('pins', showNotes ? '핀 숨기기' : '핀 표시', showNotes ? 'eye' : 'eye-off', 'flat')}</div><div class="stack spaced"><button class="primary" data-action="apply">피드백 적용</button><button data-action="export">변경분 JSON 저장</button><button data-action="import">수정본 JSON 열기</button></div><p class="dim">피드백 적용은 입력한 속성만 바꿉니다. 선과 사진은 각 주석에서 도면에 적용하세요. 사진은 HTML과 변경분 JSON에도 포함됩니다.</p>` +
     doc.notes
       .map(
         (a, i) =>
-          `<div class="note" data-note="${a.id}"><div class="row wrap">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span></div><p>${esc(a.text)}</p>${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}<div class="row spaced"><button type="button" data-action="edit" aria-label="주석 편집">${glyph('pencil',15)}편집</button><button type="button" data-action="removeNote" aria-label="주석 삭제" style="color:#a52e24">${glyph('trash',15)}삭제</button></div></div>`,
+          `<div class="note" data-note="${a.id}"><div class="row wrap">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span></div><p>${esc(a.text)}</p>${markButtons(a)}${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}<div class="row spaced"><button type="button" data-action="edit" aria-label="주석 편집">${glyph('pencil', 15)}편집</button><button type="button" data-action="removeNote" aria-label="주석 삭제" style="color:#a52e24">${glyph('trash', 15)}삭제</button></div></div>`,
       )
-      .join('');
+      .join('') +
+    detachedMarks();
 }
 function applyNotes() {
   const pending = doc.notes.filter((a) => a.done !== a.rev && Object.keys(a.patch).length);
@@ -1018,8 +1503,13 @@ function applyNotes() {
       }
       for (const a of pending) {
         Object.assign(item(a.target), a.patch);
-        a.done = a.rev;
-        a.doneText = a.text;
+        if (!a.mark || a.placed === a.rev) {
+          a.done = a.rev;
+          a.doneText = a.text;
+        } else {
+          a.patch = {};
+          a.base = {};
+        }
         a.reply = '지정한 값으로 변경했습니다.';
       }
     },
@@ -1039,11 +1529,22 @@ function reviewPacket() {
 }
 function reviewAction(k, id) {
   const a = doc.notes.find((v) => v.id === id);
+  if (k === 'placeMark') return applyMark(a);
+  if (k === 'unplace') return unplace(id);
+  if (k === 'recover') {
+    const m = doc.artwork.find((x) => x.id === id).mark;
+    return startMark({ ...newNote(0, 0), id, mark: m });
+  }
+  if (k === 'edit' && a?.mark) {
+    frame = a.frame;
+    return startMark(a);
+  }
   if (k === 'removeNote' && a) {
     const index = doc.notes.indexOf(a);
-    const message = a.done === a.rev
-      ? '주석을 삭제했습니다. 도면에 반영한 수정은 유지됩니다.'
-      : '주석과 핀을 삭제했습니다. 실행 취소로 복원할 수 있습니다.';
+    const message =
+      a.done === a.rev || a.placed
+        ? '주석을 삭제했습니다. 도면에 반영한 수정은 유지됩니다.'
+        : '주석과 핀을 삭제했습니다. 실행 취소로 복원할 수 있습니다.';
     return commit(() => doc.notes.splice(index, 1), message, true);
   }
   if (k === 'pins') {
@@ -1114,6 +1615,7 @@ $('paper').onpointerdown = (e) => {
     pin = e.target.closest('[data-pin]')?.dataset.pin,
     n = item(id),
     p = point(e);
+  if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
   if (tl.math) return probeMath(p);
@@ -1154,6 +1656,7 @@ $('paper').onpointerdown = (e) => {
   }
 };
 $('paper').onpointermove = (e) => {
+  if (gesture) return markMove(e);
   if (!drag) return;
   const p = point(e),
     { n, x, y, view } = drag;
@@ -1163,6 +1666,7 @@ $('paper').onpointermove = (e) => {
   paint(view);
 };
 function finishDrag(e) {
+  if (gesture) return markFinish(e);
   if (!drag) return;
   const { before, n, x, y } = drag;
   drag = null;
@@ -1279,6 +1783,13 @@ $('present').onclick = () => {
   inspect();
 };
 window.onkeydown = (e) => {
+  if (markup) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      $('markCancel').click();
+    }
+    return;
+  }
   if ($('dialog').open || e.target.matches('input,textarea,select')) return;
   if (e.key === 'Escape') {
     if (document.body.classList.contains('present')) $('present').click();
@@ -1305,7 +1816,7 @@ window.onkeydown = (e) => {
   }
 };
 window.onbeforeunload = (e) => {
-  if (dirty) {
+  if (dirty || markup) {
     e.preventDefault();
     e.returnValue = true;
   }
