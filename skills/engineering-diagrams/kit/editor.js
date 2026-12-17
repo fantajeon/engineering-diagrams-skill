@@ -165,7 +165,7 @@ function paint(view) {
         y = target?.y != null ? target.y + a.dy : a.y;
       overlay += `<g data-pin="${a.id}" transform="translate(${x} ${y})" cursor="pointer"><circle r="14" fill="#b83e14" stroke="white" stroke-width="2"/>${text(0, 5, i + 1, 14, 'white', 700, 24, 'text-anchor="middle"')}</g>`;
     });
-  $('paper').innerHTML = s.replace('</svg>', () => overlay + '</svg>');
+  $('paper').innerHTML = s.replace(/<\/svg>$/, () => overlay + '</svg>');
   svg = $('paper').firstElementChild;
   svg.pauseAnimations();
   if (n?.from) svg.querySelector(`[data-item="${n.id}"] path`)?.setAttribute('stroke', '#d1ece7');
@@ -995,7 +995,7 @@ function reviewPanel(p) {
     doc.notes
       .map(
         (a, i) =>
-          `<div class="note" data-note="${a.id}"><div class="row">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span>${btn('edit', '주석 편집', 'pencil', 'flat')}</div><p>${esc(a.text)}</p>${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}</div>`,
+          `<div class="note" data-note="${a.id}"><div class="row wrap">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span></div><p>${esc(a.text)}</p>${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}<div class="row spaced"><button type="button" data-action="edit" aria-label="주석 편집">${glyph('pencil',15)}편집</button><button type="button" data-action="removeNote" aria-label="주석 삭제" style="color:#a52e24">${glyph('trash',15)}삭제</button></div></div>`,
       )
       .join('');
 }
@@ -1039,6 +1039,13 @@ function reviewPacket() {
 }
 function reviewAction(k, id) {
   const a = doc.notes.find((v) => v.id === id);
+  if (k === 'removeNote' && a) {
+    const index = doc.notes.indexOf(a);
+    const message = a.done === a.rev
+      ? '주석을 삭제했습니다. 도면에 반영한 수정은 유지됩니다.'
+      : '주석과 핀을 삭제했습니다. 실행 취소로 복원할 수 있습니다.';
+    return commit(() => doc.notes.splice(index, 1), message, true);
+  }
   if (k === 'pins') {
     showNotes = !showNotes;
     panel();
@@ -1047,7 +1054,7 @@ function reviewAction(k, id) {
   if (k === 'apply') applyNotes();
   if (k === 'goto' || k === 'edit') {
     play(false);
-    selection = a.target;
+    selection = k === 'goto' ? '' : a.target;
     tab = 3;
     frame = a.frame;
     refresh();
@@ -1291,7 +1298,7 @@ window.onkeydown = (e) => {
     play(false);
     seek(frame + (e.key === 'ArrowRight' ? 1 : -1));
   }
-  if (e.key === 'Delete' && item(selection)) remove(item(selection));
+  if (e.key === 'Delete' && item(selection) && !e.target.closest('.note')) remove(item(selection));
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     $(e.shiftKey ? 'redo' : 'undo').click();
