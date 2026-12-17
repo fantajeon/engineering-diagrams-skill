@@ -504,6 +504,321 @@ function example(title, subtitle, items, links) {
     })),
   });
 }
+const packageDefaults = { yaw: 44, elevation: 23, spread: 100, levels: 12, capacity: 24 };
+const packageLimits = {
+  yaw: [0, 78],
+  elevation: [16, 90],
+  spread: [0, 100],
+  levels: [1, 16],
+  capacity: [1, 128],
+};
+const packageStages = [
+  { label: '인터포저 결합', message: '실리콘 인터포저가 패키지 기판 위에 놓입니다.' },
+  { label: 'SoC 결합', message: 'SoC와 메모리는 같은 인터포저 위에 나란히 놓입니다.' },
+  { label: 'HBM3 결합', message: '두 스택을 인터포저 옆자리에 맞추고 층 간격을 좁힙니다.' },
+  { label: '다시 분해', message: '기판과 인터포저, SoC, 메모리 층을 벌려 구조를 보여 줍니다.' },
+];
+function packageSettings(study) {
+  const v = { ...packageDefaults, ...study };
+  for (const [k, [lo, hi]] of Object.entries(packageLimits))
+    if (!Number.isInteger(v[k]) || v[k] < lo || v[k] > hi)
+      throw Error(`패키지 설정 ${k}: ${lo}~${hi} 사이의 정수를 입력하세요.`);
+  return v;
+}
+function packageDrawing(d, tl, animated, frame) {
+  const { yaw, elevation, spread, levels, capacity } = packageSettings(d.study),
+    rad = Math.PI / 180;
+  const cos = Math.cos(yaw * rad),
+    sin = Math.sin(yaw * rad),
+    tilt = Math.sin(elevation * rad),
+    lift = Math.cos(elevation * rad);
+  const shown = (id) => d.layers.some((l) => l.show && l.id === id),
+    f = frame ?? 0;
+  // Reserve the same envelope for every frame so the substrate never shifts during assembly.
+  const rim = (cos + sin) * 315,
+    up = Math.max(
+      tilt * rim + 14 * lift,
+      tilt * (210 * cos + 151 * sin) + (27 + 4 * levels + spread * 3.22) * lift,
+    ),
+    down = tilt * rim + 12 * lift;
+  const k = Math.min(850 / (2 * rim), 698 / (up + down)),
+    cx = 727,
+    cy = 400 + ((up - down) * k) / 2;
+  const point = (x, y, z) => [
+    round(cx + k * (cos * x - sin * y)),
+    round(cy + k * ((sin * x + cos * y) * tilt - z * lift)),
+  ];
+  const face = (x, y, z, body) =>
+    `<g transform="matrix(${[cos * k, sin * tilt * k, -sin * k, cos * tilt * k, ...point(x, y, z)].map((v) => round6(v)).join(' ')})">${body}</g>`;
+  function round6(v) {
+    return Math.round(v * 1e6) / 1e6;
+  }
+  const gradient = (id, stops, x2 = '100%', y2 = '38%') =>
+    `<linearGradient id="pkg-${id}" x2="${x2}" y2="${y2}">${stops.map(([o, c, a = 1]) => `<stop offset="${o}%" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</linearGradient>`;
+  const paint = (id) => `url(#pkg-${id})`;
+  const defs =
+    '<defs>' +
+    gradient(
+      'base',
+      [
+        [0, '#142d40'],
+        [29, '#25475a'],
+        [55, '#628a9f'],
+        [70, '#9eb8c6'],
+        [88, '#41667c'],
+        [100, '#132f43'],
+      ],
+      '80%',
+      '94%',
+    ) +
+    gradient('wafer', [
+      [0, '#63666b'],
+      [32, '#363a3d'],
+      [60, '#222326'],
+      [87, '#424346'],
+      [100, '#6f7174'],
+    ]) +
+    gradient('dram', [
+      [0, '#777d84'],
+      [33, '#55585d'],
+      [62, '#32363a'],
+      [100, '#141719'],
+    ]) +
+    gradient('cap', [
+      [0, '#f0eeee'],
+      [27, '#b2b4b5'],
+      [56, '#82878a'],
+      [100, '#2f3339'],
+    ]) +
+    gradient(
+      'silicon',
+      [
+        [0, '#8e4336'],
+        [22, '#ca7576'],
+        [42, '#efbfac'],
+        [62, '#beb882'],
+        [78, '#85ca94'],
+        [100, '#308a68'],
+      ],
+      '20%',
+      '100%',
+    ) +
+    gradient(
+      'shine',
+      [
+        [0, '#fff', 0],
+        [12, '#fff', 0.05],
+        [15, '#ffeed0', 0.36],
+        [18, '#fff', 0.06],
+        [28, '#fff', 0],
+        [47, '#fff', 0.44],
+        [50, '#fff', 0.06],
+        [54, '#fff', 0.52],
+        [56, '#fff', 0.12],
+        [78, '#fff', 0],
+        [100, '#fff', 0.25],
+      ],
+      '86%',
+      '52%',
+    ) +
+    `<pattern id="pkg-cells" patternUnits="userSpaceOnUse" width="25" height="18"><rect width="24" height="17" fill="#2e2930" fill-opacity=".15"/><path d="M1 2H22M1 5H22M1 8H17M1 11H17M1 14H17" stroke="#35202b" stroke-width="1.7" opacity=".43"/><path d="M19 8H23V15H19Z" fill="#fff" opacity=".48"/></pattern><pattern id="pkg-vias" patternUnits="userSpaceOnUse" width="8" height="8"><circle cx="2" cy="2" r=".82" fill="#9db4ba" opacity=".45"/></pattern></defs>`;
+  function slab(x, y, w, h, z, t, top, front = '#141519', right = '#272931', rim = '#bec3ca') {
+    const poly = (list, color) =>
+      `<polygon points="${list.map((p) => point(...p).join(',')).join(' ')}" fill="${color}"/>`;
+    return (
+      poly(
+        [
+          [x, y + h, z],
+          [x + w, y + h, z],
+          [x + w, y + h, z - t],
+          [x, y + h, z - t],
+        ],
+        front,
+      ) +
+      poly(
+        [
+          [x + w, y, z],
+          [x + w, y + h, z],
+          [x + w, y + h, z - t],
+          [x + w, y, z - t],
+        ],
+        right,
+      ) +
+      face(x, y, z, rect(0, 0, w, h, top, 0, `stroke="${rim}" stroke-width=".75"`))
+    );
+  }
+  function progress(n, i) {
+    return n < i * 24 ? 0 : n >= 24 * (i + 1) ? 1 : pose(n % 24).progress;
+  }
+  const spacing = (n, i) => (spread / 100) * (1 - progress(n, i) + progress(n, 3));
+  const raise = (i, h, n) => -k * lift * h * spacing(n, i);
+  const samples = (fn) => Array.from({ length: tl.frames }, (_, n) => fn(n));
+  function move(i, h, part, body) {
+    const pos = (n) => '0 ' + round(raise(i, h, n));
+    return `<g data-package="${part}" transform="translate(${pos(animated ? 0 : f)})">${animated ? animate('translate', samples(pos), tl.frames) : ''}${body}</g>`;
+  }
+  function softShadow(x, y, w, h, z) {
+    return face(
+      x,
+      y,
+      z,
+      repeat(8, (i) =>
+        rect(
+          1 - i * 1.4,
+          5 - i * 1.4,
+          w + 2.8 * i,
+          h + 2.8 * i,
+          '#01050a',
+          5,
+          `opacity="${0.15 - i * 0.015}"`,
+        ),
+      ),
+    );
+  }
+  const chiplet = (x, y) =>
+    rect(x, y + 2, 6, 13, '#0d1922', 1) +
+    rect(x, y, 6, 12, '#3d5262', 1) +
+    rect(x, y, 6, 3, '#e4e9eb', 0.6) +
+    rect(x, y + 9, 6, 3, '#d4d9dc', 0.6);
+  const bank = (x, y, n, m) => repeat(m, (j) => repeat(n, (i) => chiplet(x + 8 * i, y + 16 * j)));
+  const base =
+    slab(-315, -315, 630, 630, 0, 10, paint('base'), '#714332', '#422d28', '#6c92a7') +
+    face(
+      -315,
+      -315,
+      0,
+      rect(4, 4, 622, 622, 'none', 0, 'stroke="#86acbd" stroke-opacity=".4"') +
+        rect(18, 18, 594, 594, paint('vias')) +
+        repeat(12, (i) =>
+          line(
+            `M${42 + 4 * i} 160v${116 + i * 3}l${39 + i} ${39 + i}h45M${545 + i * 3} 395v-72l-65 -65h-28`,
+            '#b3cbd9',
+            0.62,
+            'opacity=".24"',
+          ),
+        ) +
+        bank(173, 66, 24, 3) +
+        bank(119, 522, 19, 2) +
+        bank(310, 525, 10, 3) +
+        bank(539, 237, 3, 12) +
+        bank(64, 177, 2, 13) +
+        bank(455, 497, 7, 1) +
+        repeat(4, (i) => {
+          const x = i % 2 ? 579 : 51,
+            y = i > 1 ? 579 : 51;
+          return (
+            circleAt(x, y, 5, '#0b2131') +
+            circleAt(x, y, 3.5, '#aebdc5') +
+            circleAt(x - 1, y - 1, 1.6, 'white')
+          );
+        }),
+    );
+  const interposer =
+    slab(-219, -165, 438, 330, 18, 7, paint('wafer'), '#111316', '#24272a', '#55585c') +
+    face(
+      -219,
+      -165,
+      18,
+      rect(4, 4, 430, 322, 'none', 0, 'stroke="#a6a7a5" stroke-width=".7" opacity=".45"') +
+        repeat(32, (i) => line(`M145 ${31 + i * 8.7}h60`, '#b4a37d', 0.6, 'opacity=".4"')),
+    );
+  const die =
+    slab(-43, -144, 246, 288, 30, 9, paint('silicon'), '#456c50', '#995a52', '#b9a491') +
+    face(
+      -43,
+      -144,
+      30,
+      repeat(4, (i) =>
+        repeat(4, (j) => {
+          const x = 6 + i * 60,
+            y = 6 + j * 70;
+          return (
+            rect(x, y, 54, 63, 'url(#pkg-cells)', 0, 'opacity=".82"') +
+            rect(x - 1, y - 1, 56, 65, 'none', 0, 'stroke="#fae0bf" opacity=".45"')
+          );
+        }),
+      ) +
+        repeat(13, (i) => line(`M${103 + i * 3} 4v279`, '#efe2bb', 0.8, 'opacity=".33"')) +
+        rect(0, 0, 246, 288, paint('shine')),
+    );
+  const layerGap = 108 / Math.max(1, levels - 1),
+    stackShift = (j) => 214 + j * layerGap;
+  const stack = (y) =>
+    `<g data-hbm="${y < 0 ? 1 : 2}">` +
+    repeat(levels, (j) =>
+      move(
+        2,
+        stackShift(j),
+        'dram',
+        slab(
+          -201,
+          y,
+          136,
+          134,
+          25 + j * 4,
+          3.7,
+          paint(j === levels - 1 ? 'cap' : 'dram'),
+          '#101114',
+          '#222429',
+          '#82848a',
+        ),
+      ),
+    ) +
+    '</g>';
+  let out = defs;
+  if (shown('substrate'))
+    out += `<g id="layer-substrate">${base}${shown('bridge') ? softShadow(-216, -161, 439, 333, 0) : ''}</g>`;
+  if (shown('bridge'))
+    out += move(
+      0,
+      74,
+      'bridge',
+      interposer +
+        (shown('soc') ? softShadow(-42, -142, 243, 284, 18) : '') +
+        (shown('hbm') ? softShadow(-199, -141, 132, 284, 18) : ''),
+    );
+  if (shown('hbm')) out += stack(-144) + stack(10);
+  if (shown('soc')) out += move(1, 151, 'soc', die);
+  if (!shown('labels')) return out;
+  function guide(id, i, h, p, x, y, side) {
+    const [tx, ty] = point(...p),
+      end = (n) => round(ty + raise(i, h, n));
+    const bend = side === 'left' ? Math.min(tx - 18, x + 60) : Math.max(tx + 18, x - 49);
+    const path = (n) => `M${x} ${y}H${bend}L${tx} ${end(n)}`;
+    const a = animated ? 0 : f;
+    return `<g data-leader="${id}"><path fill="none" stroke="#a4b1bc" stroke-width="1.4" d="${path(a)}">${animated ? animate('d', samples(path), tl.frames) : ''}</path><circle cx="${tx}" cy="${end(a)}" r="3.4" fill="#eff6fc" stroke="#28303a">${animated ? animate('cy', samples(end), tl.frames) : ''}</circle></g>`;
+  }
+  const left = (y, str, size, weight, color = '#f3f6f9') =>
+    text(264, y, str, size, color, weight, 242, 'text-anchor="end"');
+  const right = (y, str, size, weight, color = '#f3f6f9') =>
+    text(1184, y, str, size, color, weight, 236);
+  const mid = Math.floor((levels - 1) / 2);
+  out += '<g id="layer-labels" pointer-events="none">';
+  if (shown('hbm'))
+    out +=
+      left(255, '2 × HBM3', 32, 720) +
+      left(291, `${levels}층  ·  ${capacity} GB × 2`, 20, 530, '#c2cbd1') +
+      left(322, `총 ${capacity * 2} GB`, 20, 600, '#bbcfdc') +
+      guide('hbm', 2, stackShift(mid), [-201, 144, 25 + mid * 4], 283, 248, 'left');
+  if (shown('bridge'))
+    out +=
+      left(523, '실리콘 인터포저', 28, 700) +
+      left(558, 'CoWoS-S', 23, 560, '#c2cbd1') +
+      guide('bridge', 0, 74, [-219, 165, 18], 282, 515, 'left');
+  if (shown('soc'))
+    out +=
+      right(352, 'SoC', 34, 720) +
+      right(394, 'TSMC 5 nm', 21, 580) +
+      right(428, '코어 클록  1.0 GHz', 19, 500, '#d2dce4') +
+      right(460, '다이 면적  653 mm²', 19, 500, '#d2dce4') +
+      right(492, '트랜지스터  400억 개', 19, 500, '#d2dce4') +
+      guide('soc', 1, 151, [203, -144, 30], 1164, 342, 'right');
+  if (shown('substrate'))
+    out +=
+      right(672, '패키지 기판', 24, 650) + guide('substrate', 0, 0, [315, 34, 0], 1164, 664, 'right');
+  return out + '</g>';
+}
+
 const boardViews = [
   { label: '호스트와 행 목록', message: 'HOST에서 선택한 행 번호를 쓰는 예시입니다.' },
   { label: 'PCIe 전송', message: '파란 점은 행 목록을 가속기로 보내는 경로를 보여 줍니다.' },
@@ -818,6 +1133,10 @@ function drawBoard(d, tl, animated, frame) {
 }
 
 export function trace(study) {
+  if (study.kind === 'package3d') {
+    packageSettings(study);
+    return packageStages;
+  }
   if (study.kind === 'board3d') {
     boardSettings(study);
     return boardViews;
@@ -1790,6 +2109,19 @@ export const examples = {
       [4, 3, '재생', 'blue', 5],
     ],
   ),
+  '반도체 패키지 · CoWoS-S': normalize({
+    title: 'CoWoS-S 반도체 패키지',
+    subtitle: '첨부 자료 기준의 설명용 배치: SoC, HBM3 두 스택, 실리콘 인터포저와 패키지 기판',
+    study: { kind: 'package3d', ...packageDefaults },
+    nodes: [],
+    layers: [
+      layer('substrate', '패키지 기판'),
+      layer('bridge', '실리콘 인터포저'),
+      layer('hbm', 'HBM3 두 스택'),
+      layer('soc', 'SoC 다이'),
+      layer('labels', '사양과 지시선'),
+    ],
+  }),
   '입체 기판 · HOST와 RNGD': normalize({
     title: 'HOST와 RNGD 입체 기판',
     subtitle: '예시: CPU, PCIe, 두 연산 클러스터와 HBM 스택',
@@ -2832,12 +3164,13 @@ export function render(
     right = Math.max(1040, ...nodes.map((n) => n.x + size(n)[0] + 55)),
     top = Math.min(0, ...nodes.map((n) => n.y - size(n)[1] - 124)),
     bottom = Math.max(d.study ? 600 : 570, ...nodes.map((n) => n.y + size(n)[1] + 68));
-  const isBoard = d.study?.kind === 'board3d',
+  const isPackage = d.study?.kind === 'package3d',
+    isBoard = d.study?.kind === 'board3d',
     isRngd = d.study?.kind === 'rngd',
     isServer = d.study?.kind === 'server';
   const [X, Y, W, H] =
     view ??
-    (isBoard
+    (isBoard || isPackage
       ? [0, 0, 1440, 820]
       : isRngd || isServer
         ? [0, 0, 1440, 978]
@@ -2846,6 +3179,7 @@ export function render(
     body = '';
   if (tl.math)
     body = drawMath(d, tl.math, isAnimated, frame, { text, rect, line, middle, stageVisibility, round });
+  else if (isPackage) body = packageDrawing(d, tl, isAnimated, frame);
   else if (isBoard) body = drawBoard(d, tl, isAnimated, frame);
   else if (isServer) body = serverDrawing(d, tl, isAnimated, frame);
   else if (isRngd) body = rngdDrawing(d, icons, tl, isAnimated, frame);
@@ -2886,5 +3220,5 @@ export function render(
     text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, isBoard ? '#191d22' : 'white')}${isBoard ? '' : header}${body}${fx}${placedMarks(d, frames, isAnimated, artworkFrame)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, isPackage ? '#050608' : isBoard ? '#191d22' : 'white')}${isBoard || isPackage ? '' : header}${body}${fx}${placedMarks(d, frames, isAnimated, artworkFrame)}</svg>`;
 }

@@ -321,8 +321,8 @@ function seek(i) {
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
-  if (doc.study?.kind === 'board3d' && $('boardMessage'))
-    $('boardMessage').textContent = boardViews[Math.floor(frame / 24)].message;
+  if (isProjected() && $('boardMessage'))
+    $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
   syncSpans();
   $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
   const step = tl.steps[Math.floor(frame / 24)],
@@ -405,11 +405,7 @@ function paint(view) {
     fit();
   }
   $('paper').style.cursor =
-    doc.study?.kind === 'board3d' && !mode && !markup && !boardLocked()
-      ? boardDrag
-        ? 'grabbing'
-        : 'grab'
-      : '';
+    isProjected() && !mode && !markup && !boardLocked() ? (boardDrag ? 'grabbing' : 'grab') : '';
   $('connect').disabled = !!doc.study;
   $('summary').textContent = tl.math
     ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
@@ -482,16 +478,17 @@ function inspect() {
       };
     return;
   }
-  if (doc.study?.kind === 'board3d') {
+  if (isProjected()) {
     p.innerHTML =
       '<button id="boardHome">전체 보기</button><span class="dim grow" id="boardMessage"></span>';
+    if (doc.study.kind === 'package3d') $('boardHome').textContent = '처음으로';
     $('boardHome').onclick = () => {
       play(false);
       seek(0);
       zoom = 1;
       fit();
     };
-    $('boardMessage').textContent = boardViews[Math.floor(frame / 24)].message;
+    $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
     return;
   }
   if (!n && doc.study) {
@@ -881,13 +878,19 @@ function showServerPart(i) {
   seek(i * 24 + 11);
   notify(tl.events[i].message);
 }
+function isProjected() {
+  return doc.study?.kind === 'board3d' || doc.study?.kind === 'package3d';
+}
+function projectionLimits() {
+  return doc.study?.kind === 'package3d' ? packageLimits : boardLimits;
+}
 let boardDrag = null;
 function boardLocked() {
   return !!(doc.notes.length || doc.artwork?.length);
 }
 function showBoardControls() {
-  const v = boardSettings(doc.study);
-  for (const k of Object.keys(boardLimits)) {
+  const v = doc.study.kind === 'package3d' ? packageSettings(doc.study) : boardSettings(doc.study);
+  for (const k of Object.keys(projectionLimits())) {
     const input = $('board-' + k);
     if (!input) continue;
     input.value = v[k];
@@ -905,8 +908,107 @@ function saveBoard(before) {
   if (JSON.stringify(next) === JSON.stringify(before)) return;
   commit(() => {
     doc.study = next;
-  }, '기판 보기를 변경했습니다. 실행 취소로 돌아갈 수 있습니다.');
+  }, '시점을 변경했습니다. 실행 취소로 돌아갈 수 있습니다.');
 }
+function bindViewSliders(keys) {
+  for (const k of keys) {
+    const el = $('board-' + k);
+    let before;
+    el.oninput = () => {
+      play(false);
+      before ??= { ...doc.study };
+      if (k === 'spread' && doc.study.kind === 'package3d' && frame !== 0) seek(0);
+      previewBoard({ [k]: +el.value });
+    };
+    el.onchange = () => {
+      if (before) saveBoard(before);
+      before = null;
+    };
+  }
+}
+function packagePanel(p) {
+  const locked = boardLocked(),
+    v = packageSettings(doc.study);
+  const slider = (id, name) =>
+    `<label style="display:block;margin-top:11px"><span class="row"><span class="grow">${name}</span><output id="value-${id}" class="num"></output></span><input ${locked ? 'disabled' : ''} id="board-${id}" aria-label="${name}" type="range" min="${packageLimits[id][0]}" max="${packageLimits[id][1]}" style="margin:5px 0 0"></label>`;
+  const num = (k, label) =>
+    `<label class="grow" style="font-size:12px">${label}<input type="number" class="wide" aria-label="${label}" id="stack-${k}" min="${packageLimits[k][0]}" max="${packageLimits[k][1]}" value="${v[k]}" ${locked && k === 'levels' ? 'disabled' : ''}></label>`;
+  p.innerHTML =
+    '<h3>반도체 패키지</h3><div class="row"><button class="grow" id="exploded">분해도</button><button class="grow" id="assembled">조립도</button><button class="grow" id="resetPackage">초기화</button></div>' +
+    slider('yaw', '좌우 회전') +
+    slider('elevation', '내려다보는 각도') +
+    slider('spread', '분해 간격') +
+    '<h3>HBM3 한 스택</h3><div class="row">' +
+    num('levels', '층수') +
+    num('capacity', '용량 (GB)') +
+    '</div><p class="dim" id="capacitySum"></p><h3>조립 순서</h3><div id="stepList" class="stack">' +
+    packageStages
+      .map(
+        (e, i) =>
+          `<button data-jump="${i}" style="justify-content:flex-start">${glyph(['layers-linked', 'cpu', 'stack-3', 'arrows-move'][i], 19)}${e.label}</button>`,
+      )
+      .join('') +
+    '</div><p class="dim">' +
+    (locked
+      ? '주석을 보호하려고 시점과 층수를 고정했습니다.'
+      : '도면을 끌어 시점을 바꾸세요. 주석을 달면 시점이 고정됩니다.') +
+    '</p><small>기본 사양은 첨부 그림의 표기입니다. 조립 순서는 구조 설명용이며 실제 공정 순서가 아닙니다.</small>';
+  const sum = () =>
+    ($('capacitySum').textContent = `${doc.study.capacity} GB × 2 = ${2 * doc.study.capacity} GB`);
+  sum();
+  showBoardControls();
+  flagStep();
+  const jump = (i) => {
+    play(false);
+    seek(i);
+    notify(
+      i === 0 ? '분해도입니다.' : i === 71 ? '조립도입니다.' : packageStages[Math.floor(i / 24)].message,
+    );
+  };
+  $('assembled').onclick = () => jump(71);
+  $('exploded').onclick = () => {
+    if (!locked && (doc.study.spread === 0 || doc.study.elevation === 90))
+      commit(
+        () => {
+          doc.study.spread = 100;
+          if (doc.study.elevation === 90) doc.study.elevation = 23;
+        },
+        '분해도입니다.',
+        true,
+      );
+    jump(0);
+  };
+  $('resetPackage').disabled = locked;
+  $('resetPackage').onclick = () => {
+    play(false);
+    frame = 0;
+    commit(
+      () => Object.assign(doc.study, packageDefaults),
+      '첨부 그림의 기본 설정으로 돌아왔습니다.',
+      true,
+    );
+  };
+  for (const key of ['levels', 'capacity'])
+    $('stack-' + key).onchange = (e) => {
+      const num = e.target.valueAsNumber,
+        [lo, hi] = packageLimits[key];
+      if (!Number.isInteger(num) || num < lo || num > hi) {
+        e.target.value = doc.study[key];
+        return notify(`${lo}~${hi} 사이의 정수를 입력하세요.`, true);
+      }
+      play(false);
+      commit(() => {
+        doc.study[key] = num;
+      }, 'HBM3 설정을 변경했습니다.');
+      sum();
+    };
+  $('stepList').onclick = (e) => {
+    const b = e.target.closest('[data-jump]');
+    if (b) jump(24 * (Number(b.dataset.jump) + 1) - 1);
+  };
+  bindViewSliders(['yaw', 'elevation', 'spread']);
+}
+
 function boardPanel(p) {
   const locked = boardLocked();
   const sliders = [
@@ -953,19 +1055,7 @@ function boardPanel(p) {
         true,
       );
     };
-  for (const [k] of sliders) {
-    const el = $('board-' + k);
-    let before;
-    el.oninput = () => {
-      play(false);
-      before ??= { ...doc.study };
-      previewBoard({ [k]: +el.value });
-    };
-    el.onchange = () => {
-      if (before) saveBoard(before);
-      before = null;
-    };
-  }
+  bindViewSliders(sliders.map(([k]) => k));
   $('board-row').onchange = (e) => {
     const v = e.target.valueAsNumber;
     if (!Number.isInteger(v) || v < 0 || v > 999999) {
@@ -986,6 +1076,7 @@ function boardPanel(p) {
 }
 
 function stepPanel(p) {
+  if (doc.study.kind === 'package3d') return packagePanel(p);
   if (doc.study.kind === 'board3d') return boardPanel(p);
   if (doc.study.kind === 'server') {
     p.innerHTML =
@@ -1139,7 +1230,11 @@ function flagStep() {
 function panel() {
   const p = $('panel');
   $('tabs').innerHTML = [
-    ['rngd', 'server', 'board3d'].includes(doc.study?.kind) ? '구조' : doc.study ? '입력' : '부품',
+    ['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)
+      ? '구조'
+      : doc.study
+        ? '입력'
+        : '부품',
     '아이콘',
     '레이어',
     '주석',
@@ -2055,7 +2150,7 @@ $('paper').onpointerdown = (e) => {
   if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
-  if (doc.study?.kind === 'board3d') {
+  if (isProjected()) {
     if (boardLocked()) return notify('주석의 위치를 유지하려고 시점을 고정했습니다.');
     play(false);
     boardDrag = { x: e.clientX, y: e.clientY, study: { ...doc.study } };
@@ -2117,8 +2212,11 @@ $('paper').onpointerdown = (e) => {
 $('paper').onpointermove = (e) => {
   if (boardDrag) {
     const { x, y, study } = boardDrag;
-    const yaw = clamp(study.yaw + Math.round((e.clientX - x) * 0.14), -32, 32),
-      elevation = clamp(study.elevation + Math.round((y - e.clientY) * 0.2), 32, 90);
+    const yaw = clamp(study.yaw + Math.round((e.clientX - x) * 0.14), ...projectionLimits().yaw),
+      elevation = clamp(
+        study.elevation + Math.round((y - e.clientY) * 0.2),
+        ...projectionLimits().elevation,
+      );
     if (yaw !== doc.study.yaw || elevation !== doc.study.elevation) previewBoard({ yaw, elevation });
     return;
   }
@@ -2206,13 +2304,15 @@ $('template').onchange = (e) => {
     true,
   );
   play(
-    !['rngd', 'server', 'board3d'].includes(d.study?.kind) &&
+    !['rngd', 'server', 'board3d', 'package3d'].includes(d.study?.kind) &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
-  if (['rngd', 'server', 'board3d'].includes(d.study?.kind))
+  if (['rngd', 'server', 'board3d', 'package3d'].includes(d.study?.kind))
     notify(
-      doc.study?.kind === 'board3d'
-        ? '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
+      isProjected()
+        ? doc.study?.kind === 'package3d'
+          ? '도면을 끌어 회전하거나 재생을 눌러 조립 과정을 보세요.'
+          : '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
         : '구조를 선택해 경로를 보거나 재생을 누르세요.',
     );
 };
@@ -2311,11 +2411,13 @@ window.onbeforeunload = (e) => {
 };
 validate(doc, icons);
 refresh();
-if (['rngd', 'server', 'board3d'].includes(doc.study?.kind)) {
+if (['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)) {
   play(false);
   notify(
-    doc.study?.kind === 'board3d'
-      ? '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
+    isProjected()
+      ? doc.study?.kind === 'package3d'
+        ? '도면을 끌어 회전하거나 재생을 눌러 조립 과정을 보세요.'
+        : '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
       : '구조를 선택해 경로를 보거나 재생을 누르세요.',
   );
 } else if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');

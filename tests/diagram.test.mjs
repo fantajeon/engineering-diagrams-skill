@@ -491,3 +491,42 @@ test('board view rejects invalid geometry and hides the selected hardware layer'
   assert.doesNotMatch(svg, /data-stack=|KV CACHE/);
   assert.match(svg, /data-processor="7"/);
 });
+
+test('CoWoS-S package keeps separated and seated dies, capacity and source specifications distinct', () => {
+  const d = structuredClone(examples['반도체 패키지 · CoWoS-S']);
+  validate(d, icons);
+  assert.equal(timeline(d).frames, 96);
+  const still = (f) => render(d, icons, license, false, null, f),
+    initial = still(0);
+  assert.equal(initial.match(/data-hbm=/g).length, 2);
+  assert.equal(initial.match(/data-package="dram"/g).length, 24);
+  for (const name of ['CoWoS-S', '총 48 GB', 'TSMC 5 nm', '1.0 GHz', '653 mm²', '400억 개'])
+    assert.ok(initial.includes(name));
+  const seated = (svg) => (svg.match(/data-package="\w+" transform="translate\(0 0\)"/g) ?? []).length;
+  assert.deepEqual(
+    [0, 23, 47, 71, 95].map((f) => seated(still(f))),
+    [0, 1, 2, 26, 0],
+  );
+  assert.equal(initial, still(95));
+  const motion = render(d, icons, license, true);
+  assert.equal(motion.match(/<animateTransform/g).length, 26);
+  assert.equal(motion.match(/attributeName="cy"/g).length, 4);
+  assert.match(motion, /dur="8s"/);
+  d.study.levels = 8;
+  d.study.capacity = 16;
+  assert.equal(still(0).match(/data-package="dram"/g).length, 16);
+  assert.match(still(0), /총 32 GB/);
+  d.layers.find((l) => l.id === 'hbm').show = false;
+  assert.doesNotMatch(still(0), /data-package="dram"|data-leader="hbm"|총 32 GB/);
+});
+test('CoWoS-S validates view, layer and capacity controls', () => {
+  const d = examples['반도체 패키지 · CoWoS-S'];
+  for (const [k, v] of Object.entries({
+    yaw: 91,
+    elevation: -1,
+    spread: 120,
+    levels: 20,
+    capacity: '<script>',
+  }))
+    assert.throws(() => validate({ ...d, study: { ...d.study, [k]: v } }, icons), /패키지 설정/);
+});
