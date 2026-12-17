@@ -112,3 +112,58 @@ test('each stock component has a distinct silhouette', () => {
   assert.equal(new Set(drawings).size, 24);
   for (const s of drawings) assert.doesNotMatch(s, /NaN|undefined|stroke="[0-9.]|stroke-width="#/);
 });
+import { trace } from '../skills/engineering-diagrams/kit/diagram.mjs';
+test('bubble sort supports ties, ordered early exit and signed values', () => {
+  for (const input of ['2 1 1 0 -2', '1 2', '9 8 7 6 5 4 3 2', '0 0']) {
+    const x = trace({ kind: 'sort', input });
+    assert.deepEqual(
+      x.at(-1).after,
+      input
+        .split(' ')
+        .map(Number)
+        .sort((a, b) => a - b),
+    );
+    for (const e of x.slice(0, -1)) assert.equal(e.swap, e.before[e.i] > e.before[e.i + 1]);
+    if (input === '1 2') assert.equal(x.length, 2);
+  }
+});
+test('matrix product shows all partial sums before recording a cell', () => {
+  const steps = trace(examples['행렬 곱셈'].study);
+  assert.deepEqual(
+    steps.slice(0, 3).map((s) => s.sum),
+    [7, 25, 58],
+  );
+  assert.equal(steps[1].C[0][0], null);
+  assert.equal(steps[2].C[0][0], 58);
+  assert.deepEqual(steps.at(-1).C, [
+    [58, 64],
+    [139, 154],
+  ]);
+  assert.deepEqual(trace({ kind: 'matrix', input: '-1 0;2 3', right: '4;5' }).at(-1).C, [[-4], [23]]);
+  assert.throws(() => trace({ kind: 'matrix', input: '1 2', right: '1 2' }), /열 수/);
+});
+test('queue and stack return different values on the same input', () => {
+  for (const [kind, want] of [
+    ['stack', 8],
+    ['queue', 3],
+  ])
+    assert.equal(trace({ kind, input: '3 5 8 -' }).at(-1).value, want);
+  assert.throws(() => trace({ kind: 'stack', input: '-' }), /빈/);
+});
+test('sequence message endpoints exist, branch motion excludes the opposite path', () => {
+  assert.throws(() => trace({ kind: 'sequence', input: 'A,B', right: '1>3: bad' }), /메시지/);
+  const f = structuredClone(examples['조건 흐름도']);
+  for (const choice of ['yes', 'no']) {
+    f.branch = choice;
+    const m = render(f, icons, license, true);
+    for (const e of f.edges)
+      assert.equal(m.includes(`data-motion="${e.id}"`), !e.when || e.when === choice);
+  }
+});
+test('static matrix SVG contains only the selected step, animation contains all', () => {
+  const d = examples['행렬 곱셈'];
+  const v = render(d, icons, license, false, null, 42);
+  assert.match(v, /1 × 7 \+ 2 × 9 = 25/);
+  assert.doesNotMatch(v, /data-stage="2"|<animate/);
+  assert.match(render(d, icons, license, true), /data-stage="12"/);
+});

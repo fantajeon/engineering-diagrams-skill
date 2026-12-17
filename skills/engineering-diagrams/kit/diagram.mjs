@@ -35,7 +35,7 @@ export const parts = {
 };
 export const layer = (id, name) => ({ id, name, show: true, lock: false });
 export function normalize(d) {
-  const layers = d.layers ?? [layer('main', '구성 요소')],
+  const layers = d.layers ?? (d.study ? [layer('diagram','구조'),layer('explain','단계 설명')] : [layer('main', '구성 요소')]),
     base = layers[0].id;
   const nodes = d.nodes.map((n, i) => {
     const p = Object.hasOwn(parts, n.type) ? parts[n.type] : null;
@@ -87,6 +87,448 @@ function example(title, subtitle, items, links) {
     })),
   });
 }
+export function trace(study) {
+  const { kind, input } = study,
+    events = [];
+  const check = (ok, message) => {
+    if (!ok) throw Error(message);
+  };
+  const nums = (s, limit) => {
+    const tokens = s.trim().split(/[,\s]+/);
+    check(
+      tokens.every((x) => /^-?\d+$/.test(x) && Math.abs(Number(x)) <= limit),
+      `−${limit}부터 ${limit}까지 정수를 입력하세요.`,
+    );
+    return tokens.map(Number);
+  };
+  const fmt = (x) => (x < 0 ? `(${x})` : String(x));
+  if (kind === 'sort') {
+    const a = nums(input, 99);
+    check(a.length >= 2 && a.length <= 8, '숫자 2~8개를 입력하세요.');
+    for (let end = a.length - 1; end > 0; end--) {
+      let changed = false;
+      for (let i = 0; i < end; i++) {
+        const before = a.slice(),
+          swap = a[i] > a[i + 1];
+        if (swap) {
+          [a[i], a[i + 1]] = [a[i + 1], a[i]];
+          changed = true;
+        }
+        events.push({
+          before,
+          after: a.slice(),
+          i,
+          end,
+          swap,
+          label: swap ? '교환' : '유지',
+          message: `${before[i]} ${swap ? '>' : before[i] === before[i + 1] ? '=' : '<'} ${before[i + 1]}  ·  ${swap ? '왼쪽 값이 더 크므로 두 값을 바꿉니다.' : '이미 순서가 맞으므로 그대로 둡니다.'}`,
+        });
+      }
+      if (!changed) break;
+    }
+    events.push({
+      before: a.slice(),
+      after: a.slice(),
+      end: -1,
+      i: -2,
+      label: '완료',
+      message: `오름차순 정렬 완료  ·  비교 ${events.length}회, 교환 ${events.filter((e) => e.swap).length}회`,
+    });
+  } else if (kind === 'matrix') {
+    const read = (s) => {
+      const rows = s
+        .trim()
+        .split(/[;\n]+/)
+        .map((row) => nums(row, 99));
+      check(
+        rows.length <= 4 && rows[0].length <= 4 && rows.every((r) => r.length === rows[0].length),
+        '각 행의 길이를 맞추고 최대 4행 4열로 입력하세요.',
+      );
+      return rows;
+    };
+    const A = read(input),
+      B = read(study.right);
+    check(A[0].length === B.length, 'A의 열 수와 B의 행 수가 같아야 합니다.');
+    const C = A.map(() => B[0].map(() => null));
+    for (let i = 0; i < A.length; i++)
+      for (let j = 0; j < B[0].length; j++) {
+        let sum = 0;
+        const terms = [];
+        for (let k = 0; k < B.length; k++) {
+          const a = A[i][k],
+            b = B[k][j],
+            before = sum;
+          sum += a * b;
+          terms.push(`${fmt(a)} × ${fmt(b)}`);
+          const complete = k === B.length - 1;
+          if (complete) C[i][j] = sum;
+          events.push({
+            A,
+            B,
+            C: C.map((r) => r.slice()),
+            i,
+            j,
+            k,
+            sum,
+            before,
+            complete,
+            label: `C[${i + 1},${j + 1}]`,
+            expression: terms.join(' + ') + ' = ' + sum,
+            message: `${i + 1}행 × ${j + 1}열  ·  ${k + 1}/${B.length}번째 항  ·  ${complete ? '결과 기록' : '부분합 계산'}`,
+          });
+        }
+      }
+    events.push({
+      A,
+      B,
+      C,
+      i: -1,
+      j: -1,
+      k: -1,
+      label: '완료',
+      expression: `${A.length} × ${B[0].length} 행렬  ·  원소 ${A.length * B[0].length}개`,
+      message: '각 행과 열의 내적을 모두 기록했습니다.',
+    });
+  } else if (kind === 'sequence') {
+    const actors = input.split(',').map((x) => x.trim());
+    check(
+      actors.length >= 2 &&
+        actors.length <= 5 &&
+        actors.every((x) => x && x.length < 20) &&
+        new Set(actors).size === actors.length,
+      '서로 다른 참여자 2~5명을 쉼표로 구분하세요.',
+    );
+    const messages = study.right
+      .trim()
+      .split('\n')
+      .map((s) => {
+        const m = s.match(/^\s*(\d+)\s*>\s*(\d+)\s*:\s*(.+)$/);
+        check(
+          m &&
+            m[1] !== m[2] &&
+            +m[1] !== +m[2] &&
+            actors[m[1] - 1] &&
+            actors[m[2] - 1] &&
+            m[3].length <= 45,
+          '메시지는 1>2: 요청 형식으로 입력하세요.',
+        );
+        return { a: m[1] - 1, b: m[2] - 1, name: m[3] };
+      });
+    check(messages.length <= 8, '메시지는 최대 8개입니다.');
+    messages.forEach(({ a, b, name }, i) =>
+      events.push({
+        actors,
+        messages,
+        i,
+        label: '전달',
+        message: `${actors[a]} → ${actors[b]}  ·  ${name}`,
+      }),
+    );
+  } else if (kind === 'stack' || kind === 'queue') {
+    const a = [],
+      ops = input.trim().split(/[,\s]+/),
+      lifo = kind === 'stack';
+    check(ops.length <= 18, '연산은 18개까지입니다.');
+    for (const op of ops) {
+      const before = a.slice(),
+        take = op === '-';
+      check(!take || a.length > 0, '빈 자료구조에서는 꺼낼 수 없습니다.');
+      check(take || a.length < 8, '저장 칸은 8개입니다.');
+      const value = take ? (lifo ? a.pop() : a.shift()) : nums(op, 99)[0];
+      if (!take) a.push(value);
+      events.push({
+        before,
+        after: a.slice(),
+        take,
+        value,
+        lifo,
+        label: take ? (lifo ? 'POP' : 'DEQUEUE') : lifo ? 'PUSH' : 'ENQUEUE',
+        message: take
+          ? `꺼낸 값: ${value}  ·  ${lifo ? '마지막에' : '가장 먼저'} 넣은 값입니다.`
+          : `${value} 추가  ·  ${lifo ? '스택의 맨 위' : '큐의 뒤쪽'}에 넣습니다.`,
+      });
+    }
+  } else throw Error('알 수 없는 단계 형식');
+  return events;
+}
+function lesson(title, subtitle, kind, input, right = '') {
+  return normalize({
+    title,
+    subtitle,
+    study: { kind, input, right },
+    nodes: [],
+    layers: [layer('diagram', '구조'), layer('explain', '단계 설명')],
+  });
+}
+function workflow() {
+  return normalize({
+    title: '코드 변경에서 배포까지',
+    subtitle:
+      '개발자가 변경을 올리면 자동 검사와 사람의 검토를 병렬로 진행합니다. 두 결과가 모두 통과한 경우입니다.',
+    nodes: [
+      ['author', 'client', '개발자', '코드 제출', 160, 320],
+      ['ci', 'worker', 'CI', '자동 테스트', 520, 200],
+      ['peer', 'auth', '검토자', '코드 리뷰', 520, 440],
+      ['release', 'cloud', '배포', '두 결과 확인', 880, 320],
+    ].map(([id, type, name, detail, x, y]) => ({ id, type, name, detail, x, y })),
+    edges: [
+      ['author', 'ci', 1, 'blue'],
+      ['author', 'peer', 1, 'orange'],
+      ['ci', 'release', 2, 'blue'],
+      ['peer', 'release', 2, 'orange'],
+    ].map(([from, to, step, color]) => ({ from, to, step, color })),
+  });
+}
+function flowchart() {
+  return normalize({
+    title: '배포 승인 흐름도',
+    subtitle: '테스트를 통과하면 배포하고, 실패하면 수정을 요청한 뒤 배포를 보류합니다.',
+    branch: 'yes',
+    nodes: [
+      ['s', 'terminal', '시작', 160, 200, 'slate'],
+      ['q', 'decision', '테스트 통과?', 520, 200, 'blue'],
+      ['p', 'process', '배포', 880, 200, 'teal'],
+      ['f', 'process', '수정 요청', 520, 440, 'orange'],
+      ['y', 'terminal', '완료', 880, 440, 'teal'],
+      ['n', 'terminal', '보류', 160, 440, 'orange'],
+    ].map(([id, shape, name, x, y, color]) => ({ id, shape, name, x, y, color, type: 'worker' })),
+    edges: [
+      ['s', 'q', 1, '', 'blue', ''],
+      ['q', 'p', 2, '예', 'teal', 'yes'],
+      ['q', 'f', 2, '아니요', 'orange', 'no'],
+      ['p', 'y', 3, '', 'teal', 'yes'],
+      ['f', 'n', 3, '', 'orange', 'no'],
+    ].map(([from, to, step, label, color, when]) => ({ from, to, step, label, color, when })),
+  });
+}
+const middle = (x, y, s, sz = 18, c = ink, w = 600, max = 900) =>
+  text(x, y, s, sz, c, w, max, 'text-anchor="middle"');
+function eventDrawing(kind, e, index, count, animated, local) {
+  const blue = colors.blue,
+    teal = colors.teal,
+    orange = colors.orange,
+    soft = '#e9f0f6',
+    mint = '#d9f5ec',
+    amber = '#fff0dc';
+  function slide(dx, dy = 0, arc = 0) {
+    const values = Array.from({ length: 24 }, (_, i) => {
+      const isShift = kind === 'queue' && e.take;
+      const t = pose(isShift ? Math.max(0, Math.min(23, (i - (dx ? 10 : 0)) * 1.8)) : i).progress;
+      return `${round(dx * t)} ${round(dy * t + arc * Math.sin(Math.PI * t))}`;
+    });
+    return animated
+      ? animate('translate', values, count * 24, index * 24)
+      : `<g transform="translate(${values[local]})">`;
+  }
+  const move = (content, dx, dy = 0, arc = 0) =>
+    `<g>${slide(dx, dy, arc)}${content}${animated ? '' : '</g>'}</g>`;
+  const tile = (x, y, v, c, w = 80) =>
+    rect(x - w / 2, y - 37, w, 74, c, 9) +
+    middle(x, y + 9, v, 27, c === soft ? ink : '#fff', 700, w - 12);
+  let graphic = '',
+    explain = '';
+  if (kind === 'sort') {
+    const n = e.before.length,
+      gap = Math.min(136, 860 / n),
+      x = (i) => 520 + (i - (n - 1) / 2) * gap;
+    graphic +=
+      text(60, 160, '배열 인덱스', 16, muted) +
+      repeat(n, (j) => middle(x(j), 199, `[${j}]`, 17, muted, 500));
+    if (e.i >= 0)
+      graphic +=
+        line(`M${x(e.i) - gap * 0.4} 384v10h${gap * 1.8}v-10`, blue, 2) +
+        middle(x(e.i) + gap / 2, 421, e.swap ? '교환' : '유지', 17, blue);
+    graphic += e.before
+      .map((v, j) => {
+        const sign = j === e.i ? 1 : j === e.i + 1 ? -1 : 0,
+          box = tile(
+            x(j),
+            294,
+            v,
+            sign ? (sign === 1 ? blue : orange) : j > e.end ? teal : soft,
+            Math.min(96, gap - 12),
+          );
+        return e.swap && sign ? move(box, gap * sign, 0, -sign * 53) : box;
+      })
+      .join('');
+    explain =
+      middle(520, 512, e.message, 22) +
+      middle(520, 548, '청록색 칸은 정렬이 끝난 위치입니다.', 16, teal);
+  } else if (kind === 'matrix') {
+    const cell = 58,
+      centers = [185, 520, 855];
+    [e.A, e.B, e.C].forEach((m, t) => {
+      const cx = centers[t],
+        cols = m[0].length,
+        rows = m.length,
+        x0 = cx - (cols * cell) / 2,
+        y0 = 295 - (rows * cell) / 2;
+      graphic += middle(cx, 151, `${'ABC'[t]}   ${rows} × ${cols}`, 21, [blue, orange, teal][t], 700);
+      graphic += m
+        .map((row, i) =>
+          row
+            .map((v, j) => {
+              const band = t === 0 ? i === e.i : t === 1 ? j === e.j : false,
+                hot = t === 0 ? band && j === e.k : t === 1 ? band && i === e.k : i === e.i && j === e.j;
+              const color = hot
+                ? [blue, orange, teal][t]
+                : band
+                  ? t === 0
+                    ? '#d4e4fc'
+                    : amber
+                  : t === 2 && v !== null
+                    ? mint
+                    : soft;
+              const x = x0 + j * cell + 2,
+                y = y0 + i * cell + 2;
+              return (
+                rect(x, y, 54, 54, color, 6) +
+                middle(x + 27, y + 35, v ?? (hot ? '…' : '·'), 23, hot ? 'white' : ink, 650, 50)
+              );
+            })
+            .join(''),
+        )
+        .join('');
+    });
+    graphic += middle(352, 305, '×', 32, muted) + middle(687, 305, '=', 32, muted);
+    if (e.k >= 0) {
+      const x = 855 + (e.j - (e.B[0].length - 1) / 2) * cell,
+        y = 295 + (e.i - (e.A.length - 1) / 2) * cell;
+      const halo = Array.from({ length: 24 }, (_, f) =>
+        f < 3 ? 0 : round(Math.sin(((f - 3) * Math.PI) / 20)),
+      );
+      graphic += `<rect x="${x - 30}" y="${y - 30}" width="60" height="60" rx="8" fill="none" stroke="${teal}" stroke-width="3" opacity="${animated ? 0 : halo[local]}">${animated ? animate('opacity', halo, count * 24, index * 24) : ''}</rect>`;
+    }
+    explain =
+      middle(520, 498, e.expression, 27, ink, 680, 922) + middle(520, 540, e.message, 17, teal, 600);
+  } else if (kind === 'sequence') {
+    const x = (a) => 118 + (a * 804) / (e.actors.length - 1),
+      dy = Math.min(67, 318 / e.messages.length);
+    graphic += e.actors
+      .map(
+        (v, i) =>
+          rect(
+            x(i) - 89,
+            121,
+            178,
+            46,
+            i === e.messages[e.i].a ? blue : i === e.messages[e.i].b ? teal : soft,
+            8,
+          ) +
+          middle(
+            x(i),
+            151,
+            v,
+            18,
+            [e.messages[e.i].a, e.messages[e.i].b].includes(i) ? 'white' : ink,
+            650,
+            160,
+          ) +
+          line(`M${x(i)} 167V510`, '#b7c8d1', 2, 'stroke-dasharray="5 6"'),
+      )
+      .join('');
+    graphic += e.messages
+      .map(({ a, b, name }, i) => {
+        const y = 211 + dy * i,
+          dir = Math.sign(b - a),
+          c = i === e.i ? teal : i < e.i ? '#557182' : '#99aab6',
+          start = x(a),
+          stop = x(b);
+        return (
+          line(`M${start} ${y}H${stop}`, c, i === e.i ? 3 : 1.8) +
+          `<path d="M${stop} ${y}l${-12 * dir} -6v12Z" fill="${c}"/>` +
+          middle(
+            (start + stop) / 2,
+            y - 10,
+            i + 1 + '. ' + name,
+            16,
+            i === e.i ? teal : muted,
+            600,
+            Math.abs(start - stop) - 12,
+          ) +
+          (i === e.i
+            ? move(
+                `<circle cx="${start}" cy="${y}" r="8" fill="${orange}" stroke="white" stroke-width="2"/>`,
+                stop - start,
+              )
+            : '')
+        );
+      })
+      .join('');
+    explain = middle(520, 537, e.message, 20, teal, 650, 910);
+  } else {
+    const x = (i) => 153 + i * 104,
+      take = e.take,
+      out = e.lifo ? e.before.length - 1 : 0;
+    graphic += middle(
+      520,
+      138,
+      e.lifo ? '마지막에 넣은 값부터 꺼냅니다.' : '먼저 넣은 값부터 꺼냅니다.',
+      21,
+    );
+    graphic +=
+      line('M100 242H940M100 348H940', muted, 2) +
+      repeat(8, (j) => middle(x(j), 382, `[${j}]`, 16, muted, 500));
+    graphic += e.before
+      .map((v, i) =>
+        move(
+          tile(x(i), 295, v, take && i === out ? orange : blue),
+          take && !e.lifo && i !== out ? -104 : 0,
+          take && i === out ? -94 : 0,
+        ),
+      )
+      .join('');
+    if (!take) graphic += move(tile(x(e.before.length), 201, e.value, teal), 0, 94);
+    graphic += middle(520, 432, `${e.label}   ${e.value}`, 23, take ? orange : teal, 700);
+    explain =
+      middle(520, 510, e.message, 22) + middle(520, 547, `연산 후  [ ${e.after.join(', ')} ]`, 17, teal);
+  }
+  return { graphic, explain };
+}
+function stageVisibility(i, n) {
+  const times = [0],
+    values = [i ? 0 : 1];
+  if (i) {
+    times.push(i / n);
+    values.push(1);
+  }
+  if (i < n - 1) {
+    times.push((i + 1) / n);
+    values.push(0);
+  }
+  times.push(1);
+  values.push(values.at(-1));
+  return `<animate attributeName="opacity" values="${values.join(';')}" keyTimes="${times.join(';')}" dur="${2 * n}s" calcMode="discrete" repeatCount="indefinite"/>`;
+}
+function studyLayers(d, tl, animated, frame) {
+  const count = tl.events.length,
+    current = frame == null ? count - 1 : Math.min(count - 1, Math.floor(frame / 24)),
+    layers = { diagram: '', explain: '' };
+  tl.events.forEach((e, i) => {
+    if (!animated && i !== current) return;
+    const { graphic, explain } = eventDrawing(
+      d.study.kind,
+      e,
+      i,
+      count,
+      animated,
+      frame == null ? 23 : frame % 24,
+    );
+    const group = (body) =>
+      `<g data-stage="${i}" opacity="${animated && i !== 0 ? 0 : 1}">${animated ? stageVisibility(i, count) : ''}${body}</g>`;
+    layers.diagram += group(graphic);
+    layers.explain += group(
+      rect(50, 468, 940, 96, '#f5f9fa', 9) +
+        explain +
+        text(877, 53, `${i + 1} / ${count}`, 18, muted, 600, 110),
+    );
+  });
+  return d.layers
+    .filter((l) => l.show && Object.hasOwn(layers, l.id))
+    .map((l) => `<g id="layer-${l.id}">${layers[l.id]}</g>`)
+    .join('');
+}
+
 export const examples = {
   '가속기 데이터 경로': example(
     '가속기 데이터 경로',
@@ -155,9 +597,47 @@ export const examples = {
       ['TRANSFER', '0000000101000000', 'orange'],
     ].map(([name, bits, color], i) => ({ id: 's' + i, name, bits, color, x: 520, y: 160 + i * 104 })),
   }),
+  워크플로: workflow(),
+  '조건 흐름도': flowchart(),
+  '협업 시퀀스': lesson(
+    '배포 요청과 응답',
+    '참여자별 세로선을 따라 위에서 아래로 메시지를 읽습니다.',
+    'sequence',
+    '개발자, 코드 저장소, CI, 운영자',
+    '1>2: 변경 제출\n2>3: 테스트 요청\n3>2: 통과 보고\n2>4: 승인 요청\n4>2: 배포 승인\n2>1: 완료 통지',
+  ),
+  '버블 정렬': lesson(
+    '버블 정렬',
+    '왼쪽부터 이웃한 두 값을 비교해 큰 값을 오른쪽으로 옮깁니다.',
+    'sort',
+    '7, 3, 5, 2, 8',
+  ),
+  '행렬 곱셈': lesson(
+    '행렬 곱셈',
+    'A의 한 행과 B의 한 열에서 같은 순번의 두 수를 곱하고, 그 곱을 더해 C의 한 칸을 채웁니다.',
+    'matrix',
+    '1 2 3; 4 5 6',
+    '7 8; 9 10; 11 12',
+  ),
+  스택: lesson(
+    '스택 · LIFO',
+    '오른쪽 끝이 스택의 윗부분입니다. 같은 쪽에서 넣고 꺼냅니다.',
+    'stack',
+    '3, 5, 8, -, 2, -',
+  ),
+  큐: lesson(
+    '큐 · FIFO',
+    '오른쪽에서 넣고 왼쪽에서 꺼냅니다. 칸의 이동은 논리적 순서를 뜻합니다.',
+    'queue',
+    '3, 5, 8, -, 2, -',
+  ),
   '빈 도면': normalize({ nodes: [] }),
 };
 export function validate(d, icons) {
+  if (d.study) {
+    trace(d.study);
+    if (d.nodes.length || d.edges.length) throw Error('단계 도면과 자유 배치 도면은 따로 작성하세요.');
+  }
   const ids = new Set(),
     nodeIds = new Set(),
     ls = new Set(),
@@ -625,6 +1105,33 @@ export function block(n, icons) {
     p = Object.hasOwn(parts, n.type) ? parts[n.type] : null,
     icon = n.icon || p?.[1],
     kind = p?.[3];
+  if (n.shape) {
+    const shape =
+      n.shape === 'decision'
+        ? `<path d="M0 -68L110 0 0 68 -110 0Z" fill="white" stroke="${c}" stroke-width="2.5"/>`
+        : rect(
+            -110,
+            -68,
+            220,
+            136,
+            n.shape === 'terminal' ? c : 'white',
+            n.shape === 'terminal' ? 68 : 8,
+            `stroke="${c}" stroke-width="2"`,
+          );
+    return (
+      shape +
+      middle(
+        0,
+        n.detail ? -3 : 7,
+        n.name,
+        21,
+        n.shape === 'terminal' ? 'white' : ink,
+        680,
+        n.shape === 'decision' ? 147 : 187,
+      ) +
+      middle(0, 24, n.detail, 15, n.shape === 'terminal' ? 'white' : muted, 500, 110)
+    );
+  }
   if (n.bits) {
     const w = 808 / n.bits.length;
     return (
@@ -796,12 +1303,26 @@ function route(a, b, nodes) {
   };
 }
 export function timeline(d) {
+  if (d.study) {
+    const events = trace(d.study);
+    return {
+      events,
+      nodes: [],
+      map: new Map(),
+      edges: [],
+      steps: events.map((_, i) => i + 1),
+      stride: 24,
+      frames: events.length * 24,
+    };
+  }
   const visible = new Set(d.layers.filter((l) => l.show).map((l) => l.id)),
     nodes = d.nodes.filter((n) => visible.has(n.layer)),
     map = new Map(nodes.map((n) => [n.id, n]));
   const edges = d.edges.filter((e) => visible.has(e.layer) && map.has(e.from) && map.has(e.to)),
     wave = nodes.find((n) => n.bits);
-  const steps = [...new Set(edges.map((e) => e.step))].sort((a, b) => a - b),
+  const steps = [
+      ...new Set(edges.filter((e) => !e.when || e.when === d.branch).map((e) => e.step)),
+    ].sort((a, b) => a - b),
     stride = steps.length ? 24 : 6;
   return {
     nodes,
@@ -865,17 +1386,18 @@ function motion(r, e, b, tl) {
     .join('');
   return `<g pointer-events="none" data-motion="${e.id}"><g opacity="0">${key('opacity', (i) => (i < 3 ? 0.88 : i < 18 ? 0.55 : 0))}${line(r.d, c, 3.8)}</g><path d="${r.d}" stroke="${c}" stroke-width="7" fill="none" opacity="0">${key('opacity', (i) => (i < 18 ? 0.16 : 0))}</path>${trail}<circle cx="${x}" cy="${y}" r="1" stroke="${c}" fill="none" stroke-width="3" opacity="0">${key('r', (i) => Math.max(1, (i - 17) * 4))}${key('opacity', (i) => (i >= 18 ? (23 - i) / 5 : 0))}</circle><rect x="${b.x - w}" y="${b.y - h}" width="${2 * w}" height="${2 * h}" rx="9" stroke="${c}" stroke-width="4" fill="none" opacity="0">${key('opacity', (i) => (i < 18 ? 0 : [1, 0.94, 0.72, 0.46, 0.24, 0][i - 18]))}</rect></g>`;
 }
-export function render(d, icons, license, isAnimated = false, view = null) {
+export function render(d, icons, license, isAnimated = false, view = null, frame = null) {
   const tl = timeline(d),
     { nodes, map, edges, wave, frames } = tl;
   const left = Math.min(0, ...nodes.map((n) => n.x - size(n)[0] - 55)),
     right = Math.max(1040, ...nodes.map((n) => n.x + size(n)[0] + 55)),
     top = Math.min(0, ...nodes.map((n) => n.y - size(n)[1] - 124)),
-    bottom = Math.max(570, ...nodes.map((n) => n.y + size(n)[1] + 68));
+    bottom = Math.max(d.study ? 600 : 570, ...nodes.map((n) => n.y + size(n)[1] + 68));
   const [X, Y, W, H] = view ?? [left, top, right - left, bottom - top];
   let fx = '',
     body = '';
-  for (const l of d.layers) {
+  if (d.study) body = studyLayers(d, tl, isAnimated, frame);
+  for (const l of d.study ? [] : d.layers) {
     if (!l.show) continue;
     body += `<g id="layer-${l.id}" data-name="${esc(l.name)}"><title>${esc(l.name)}</title>`;
     for (const e of edges.filter((e) => e.layer === l.id)) {
@@ -883,9 +1405,10 @@ export function render(d, icons, license, isAnimated = false, view = null) {
         r = route(map.get(e.from), b, nodes),
         [x, y, a] = r.sample(1),
         [u, v] = r.label,
-        c = colors[e.color];
-      body += `<g data-item="${e.id}" cursor="pointer">${line(r.d, 'transparent', 22)}${line(r.d, c, 2.6, e.dashed ? 'stroke-dasharray="6 6"' : '')}<path transform="translate(${x} ${y}) rotate(${a})" d="M0 0L-12 -6V6Z" fill="${c}"/>${text(u + (r.angle ? 14 : 0), v + (r.angle ? 5 : -16), e.label, 16, c, 650, r.angle ? 125 : Math.max(56, r.longest - 8), `text-anchor="${r.angle ? 'start' : 'middle'}"`)}</g>`;
-      if (isAnimated) fx += motion(r, e, b, tl);
+        active = !e.when || e.when === d.branch,
+        c = active ? colors[e.color] : '#98aab8';
+      body += `<g data-item="${e.id}" cursor="pointer">${line(r.d, 'transparent', 22)}${line(r.d, c, 2.6, e.dashed || !active ? 'stroke-dasharray="6 6"' : '')}<path transform="translate(${x} ${y}) rotate(${a})" d="M0 0L-12 -6V6Z" fill="${c}"/>${text(u + (r.angle ? 14 : 0), v + (r.angle ? 5 : -16), e.label, 16, c, 650, r.angle ? 125 : Math.max(56, r.longest - 8), `text-anchor="${r.angle ? 'start' : 'middle'}"`)}</g>`;
+      if (isAnimated && active) fx += motion(r, e, b, tl);
     }
     for (const n of nodes.filter((n) => n.layer === l.id))
       body += `<g data-item="${n.id}" transform="translate(${n.x} ${n.y})" cursor="move">${block(n, icons)}</g>`;
@@ -906,7 +1429,7 @@ export function render(d, icons, license, isAnimated = false, view = null) {
     )}${line(`M0 ${y}v${h}`, '#c45014', 3)}</g>`;
   }
   const header =
-    text(X + 52, Y + 54, d.title, 30, ink, 730, W - 110) +
+    text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}</svg>`;

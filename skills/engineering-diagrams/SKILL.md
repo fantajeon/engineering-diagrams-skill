@@ -1,6 +1,6 @@
 ---
 name: "engineering-diagrams"
-description: "엔지니어링 시각화, 시스템 아키텍처, 칩·네트워크 블록도, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어 및 프레임 주석 피드백을 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
+description: "엔지니어링 시각화, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어 및 프레임 주석 피드백을 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
 ---
 
 # Engineering diagrams
@@ -25,6 +25,13 @@ Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built
 ```
 
 For binary timing use rows like `{"id":"s0","name":"CLK","bits":"01010101","x":520,"y":160,"color":"blue"}`. Give every row the same x and bit count, 1 to 64, y spaced by 104. Specify the real interval per cell in the subtitle if known. Do not interpolate edges. Colors: `blue teal violet orange slate rose`. Keep names short. The editor supports moving, connecting, ordering layers, hiding, locking and annotating; save work as HTML before closing. Presentation mode hides editor pins.
+
+## Workflows and computed diagrams
+
+- For a parallel workflow (`워크플로`), set concurrent edges to the same step and assign the join a later step. For a flowchart (`조건 흐름도`), add `branch:"yes"` or `"no"` and `when:"yes"` or `"no"` on conditional edges. Common edges omit when. Node shapes: terminal, process, decision. The selected scenario animates and the alternate path stays dashed. This is not an execution engine. `협업 시퀀스` shows messages between participants, not live co-editing.
+- For a calculated lesson use `{"title":"행렬 곱셈","subtitle":"행과 열의 내적","nodes":[],"study":{"kind":"matrix","input":"1 2 3;4 5 6","right":"7 8;9 10;11 12"},"layers":[{"id":"diagram","name":"구조","show":true,"lock":false},{"id":"explain","name":"단계 설명","show":true,"lock":false}]}`. Adapt the nearest template. Use integers between -99 and 99. Matrix input separates rows with a semicolon or newline. Up to 4×4, one-based result coordinates, row-major order. Show partial sums before writing each cell. This describes one loop ordering, not physical scheduling.
+- Other study kinds: `sort` (bubble sort with early exit, 2–8 comma-separated integers, zero-based array positions), `stack` and `queue` (up to 18 operations and 8 stored items, `3,5,8,-` uses a lone minus to remove), `sequence` (input contains 2–5 comma-separated names; right is up to 8 newline-separated messages like `1>2: request`). Never imply multiple algorithms for the sort template. For another algorithm, add a trace generator, deterministic step graphic and independent correctness tests in a working copy.
+- Choose a template in the top menu. Edit the inputs on the left, click 입력 적용, and scrub or jump to a step. HTML static SVG export captures the current frame. CLI static SVG defaults to the end. Motion SVG exports all steps. Preserve review pins and the input they refer to. Check selected stages, the last result and all active branches.
 
 ## Motion and export
 

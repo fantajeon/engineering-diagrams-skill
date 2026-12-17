@@ -101,6 +101,11 @@ function seek(i) {
   $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
   const step = tl.steps[Math.floor(frame / 24)],
     f = frame % 24;
+  flagStep();
+  if (tl.events) {
+    $('phase').textContent = (step || 1) + '단계 · ' + tl.events[Math.floor(frame / 24)].label;
+    return;
+  }
   $('phase').textContent = step
     ? `${step}단계 · ${f < 3 ? '출발 준비' : f < 18 ? '전송 중' : '도착'}`
     : tl.wave
@@ -167,7 +172,10 @@ function paint(view) {
     play(playing);
     fit();
   }
-  $('summary').textContent = `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
+  $('connect').disabled = !!doc.study;
+  $('summary').textContent = doc.study
+    ? tl.events.length + '단계 · 12 fps · 120 BPM'
+    : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
   $('template').value = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
 }
 function setMode(v) {
@@ -213,8 +221,37 @@ function inspect() {
   p.onclick = null;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
+  if (!n && doc.study) {
+    p.innerHTML =
+      '<button id="backStep">이전 단계</button><button id="aheadStep">다음 단계</button><button id="lastStep">마지막 단계</button><span class="dim">SVG는 현재 단계, 모션 SVG는 전체 과정을 저장합니다.</span>';
+    for (const [id, delta] of [
+      ['backStep', -1],
+      ['aheadStep', 1],
+      ['lastStep', tl.events.length],
+    ])
+      $(id).onclick = () => {
+        play(false);
+        seek(Math.max(0, Math.min(tl.events.length - 1, Math.floor(frame / 24) + delta)) * 24 + 20);
+      };
+    return;
+  }
   if (!n) {
     p.innerHTML = `<span class="dim">도면</span><input aria-label="도면 제목" id="titleField" value="${esc(doc.title)}"><input aria-label="도면 설명" id="subField" class="grow" value="${esc(doc.subtitle)}" placeholder="설명">`;
+    if (doc.branch) {
+      p.insertAdjacentHTML(
+        'afterbegin',
+        '<label>분기 <select id="branch">' +
+          opt('yes', '예', doc.branch) +
+          opt('no', '아니요', doc.branch) +
+          '</select></label>',
+      );
+      $('branch').onchange = (e) => {
+        const choice = e.target.value;
+        frame = 0;
+        commit(() => (doc.branch = choice), '선택한 경로를 재생합니다.');
+        play(true);
+      };
+    }
     $('titleField').onchange = (e) => commit(() => (doc.title = e.target.value || '새 도면'));
     $('subField').onchange = (e) => commit(() => (doc.subtitle = e.target.value));
     return;
@@ -227,6 +264,20 @@ function inspect() {
     (n.from
       ? `<input id="label" aria-label="연결 이름" value="${esc(n.label)}" placeholder="연결 이름"><label>단계 <input aria-label="전송 단계" id="step" type="number" min="1" max="200" value="${n.step}"></label>${btn('reverse', '방향 전환', 'arrows-left-right')}`
       : `<input id="name" aria-label="블록 이름" value="${esc(n.name)}"><input id="${n.bits ? 'bits' : 'detail'}" aria-label="${n.bits ? '파형' : '설명'}" placeholder="설명" value="${esc(n.bits ?? n.detail)}">`) +
+    (doc.branch
+      ? n.from
+        ? '<select id="when" aria-label="분기 조건">' +
+          opt('', '공통', n.when) +
+          opt('yes', '예', n.when) +
+          opt('no', '아니요', n.when) +
+          '</select>'
+        : '<select id="shape" aria-label="도형">' +
+          opt('', '부품', n.shape) +
+          opt('terminal', '시작·끝', n.shape) +
+          opt('process', '처리', n.shape) +
+          opt('decision', '판단', n.shape) +
+          '</select>'
+      : '') +
     colorSelect('color', n.color) +
     `<select id="layer" aria-label="소속 레이어">${doc.layers
       .filter((l) => !l.lock && l.show)
@@ -449,9 +500,88 @@ if ($('personal').textContent.trim()) {
   tab = 4;
   storageStatus = '개인용 HTML에서 불러왔습니다.';
 }
+function stepPanel(p) {
+  const { kind, input, right } = doc.study,
+    mat = kind === 'matrix',
+    seq = kind === 'sequence',
+    sort = kind === 'sort';
+  const hint = mat
+    ? '한 줄에 한 행씩 입력하세요. 최대 4×4, 정수 −99~99입니다.'
+    : seq
+      ? '참여자 순서대로 1부터 번호를 붙입니다. 한 줄에 메시지 하나를 적으세요.'
+      : sort
+        ? '정수 2~8개를 쉼표로 구분하세요.'
+        : '숫자를 넣고, 꺼낼 자리에는 - 를 적으세요.';
+  const field = (id, name, value, rows) =>
+    '<label for="' +
+    id +
+    '">' +
+    name +
+    '</label><textarea spellcheck="false" id="' +
+    id +
+    '" rows="' +
+    rows +
+    '">' +
+    esc(value.replaceAll(/; */g, '\n')) +
+    '</textarea>';
+  p.innerHTML =
+    '<h3>' +
+    esc(doc.title) +
+    '</h3><p class="dim">' +
+    hint +
+    '</p><div class="stack">' +
+    field('inputA', mat ? '행렬 A' : seq ? '참여자' : '입력', input, mat ? 3 : 2) +
+    (mat || seq ? field('inputB', seq ? '메시지' : '행렬 B', right, seq ? 7 : 3) : '') +
+    '<button class="primary" id="recalc">입력 적용</button></div><h3>단계 선택</h3><div class="stack" id="stepList">' +
+    tl.events
+      .map(
+        (e, i) =>
+          '<button data-jump="' +
+          i +
+          '" title="' +
+          esc(e.message) +
+          '">' +
+          (i + 1) +
+          '. ' +
+          esc(e.label) +
+          (mat && e.k >= 0
+            ? ' · ' + (e.k + 1) + '항'
+            : sort && e.i >= 0
+              ? ' · ' + e.before[e.i] + ', ' + e.before[e.i + 1]
+              : '') +
+          '</button>',
+      )
+      .join('') +
+    '</div>';
+  $('recalc').onclick = () => {
+    const input = $('inputA').value,
+      right = $('inputB')?.value ?? '';
+    play(false);
+    frame = 0;
+    commit(
+      () => {
+        doc.study = { kind, input, right };
+      },
+      '입력값으로 단계를 다시 계산했습니다.',
+      true,
+    );
+  };
+  $('stepList').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    play(false);
+    seek(+b.dataset.jump * 24 + 20);
+  };
+  flagStep();
+}
+function flagStep() {
+  if (doc.study && $('stepList'))
+    for (const b of $('stepList').children)
+      b.classList.toggle('active', Number(b.dataset.jump) === Math.floor(frame / 24));
+}
 function panel() {
   const p = $('panel');
-  $('tabs').innerHTML = ['부품', '아이콘', '레이어', '주석', '내 부품']
+  $('tabs').innerHTML = [doc.study ? '입력' : '부품', '아이콘', '레이어', '주석', '내 부품']
     .map((x, i) =>
       btn(
         'tab' + i,
@@ -464,6 +594,14 @@ function panel() {
       ),
     )
     .join('');
+  if (doc.study) {
+    $('tabs').children[1].hidden = true;
+    $('tabs').children[4].hidden = true;
+    if (tab === 0 || tab === 1 || tab === 4) {
+      stepPanel(p);
+      return;
+    }
+  }
   if (tab === 0) {
     p.innerHTML =
       '<input id="partQ" class="wide" placeholder="부품 검색" aria-label="부품 검색"><div id="items"></div>';
@@ -829,6 +967,7 @@ $('paper').onpointerdown = (e) => {
     p = point(e);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (doc.study) return;
   if (mode === 'connect') {
     if (!n || n.from || n.bits) return notify('일반 블록을 선택하세요.', true);
     if (!startId) {
@@ -927,12 +1066,13 @@ $('template').onchange = (e) => {
   selection = '';
   frame = 0;
   zoom = 1;
+  tab = 0;
   commit(
     () => (doc = structuredClone(d)),
     '예제를 열었습니다. 실행 취소로 이전 도면을 복원할 수 있습니다.',
     true,
   );
-  play(true);
+  play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
 };
 $('logo').innerHTML = glyph('route-2', 26);
 $('logo').style.cssText = 'color:#00796f;display:flex';
@@ -948,7 +1088,12 @@ $('dialog').onclose = () => {
 };
 for (const id of ['connect', 'annotate']) $(id).onclick = () => setMode(mode === id ? '' : id);
 $('save').onclick = () => saveHTML(false);
-$('svg').onclick = () => download('.svg', render(doc, icons, license), 'image/svg+xml');
+$('svg').onclick = () =>
+  download(
+    doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
+    render(doc, icons, license, false, null, frame),
+    'image/svg+xml',
+  );
 $('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');
 $('play').onclick = () => play(!playing);
 $('frame').oninput = (e) => {
@@ -1017,5 +1162,6 @@ window.onbeforeunload = (e) => {
 };
 validate(doc, icons);
 refresh();
+if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
 new ResizeObserver(fit).observe($('workspace'));
 requestAnimationFrame(tick);
