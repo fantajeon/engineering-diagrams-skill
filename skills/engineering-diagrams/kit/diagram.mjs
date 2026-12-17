@@ -187,6 +187,8 @@ export function validate(d, icons) {
     if (n.bits !== undefined) {
       if (typeof n.bits !== 'string' || !/^[01]{1,64}$/.test(n.bits))
         throw Error('파형은 0과 1로 1~64칸을 입력하세요.');
+    } else if (n.svg !== undefined) {
+      readSymbol(n.svg);
     } else if (n.icon ? !Object.hasOwn(icons, n.icon) : !Object.hasOwn(parts, n.type))
       throw Error('부품 또는 아이콘 이름 확인: ' + n.id);
   }
@@ -251,47 +253,373 @@ function text(x, y, s, size = 16, c = ink, weight = 500, max = 1000, extra = '')
 export function symbol(icons, k, c, x = 0, y = 0, size = 24) {
   return `<g transform="translate(${x} ${y}) scale(${size / 24})" color="${c}">${icons[k].replaceAll('currentColor', c)}</g>`;
 }
-function pattern(kind, c) {
-  const box = (x, y, w, h, a) => rect(x, y, w, h, c, 1.6, `opacity="${a}"`);
-  switch (kind) {
-    case 'matrix':
-      return repeat(36, (i) =>
-        box(
-          (i % 12) * 14,
-          Math.floor(i / 12) * 9,
-          11,
-          6,
-          [0.36, 0.62, 0.95][(i + Math.floor(i / 12)) % 3],
-        ),
-      );
-    case 'banks':
-      return repeat(4, (i) => repeat(3, (j) => box(i * 43, j * 9, 38, 6, 0.92 - j * 0.21)));
-    case 'cache':
-    case 'queue':
-    case 'cores':
-      return repeat(kind === 'cores' ? 4 : 10, (i) => {
-        const w = kind === 'cores' ? 43 : 17;
-        return (
-          box(i * w, 0, w - 5, 24, i < 6 ? 0.82 : 0.2) +
-          (kind === 'cores' ? box(i * w + 5, 5, 23, 14, 0.85) : '')
-        );
-      });
-    case 'bus':
-      return repeat(3, (i) =>
-        line(`M0 ${4 + i * 8}h164m-5 -3l5 3 -5 3`, c, 2, `opacity="${1 - i * 0.25}"`),
-      );
-    case 'steps':
-    case 'clock':
-      return line('M0 22' + repeat(4, () => `h20v-20h21v20`), c, 2.4);
-    case 'terminal':
+// 112 × 72 drawing surface; keep silhouettes legible in the parts panel.
+export function emblem(type, c) {
+  const dark = '#183952',
+    paper = '#fff',
+    light = '#ddf3fb',
+    mint = '#65e1c1',
+    gold = '#ffbc49',
+    hot = '#ff8359';
+  const R = rect,
+    L = line,
+    N = repeat;
+  const P = (d, fill) => `<path d="${d}" fill="${fill}"/>`;
+  const O = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
+  const arc = (d, w = 4, color = c) => L(d, color, w);
+  const chip = () =>
+    N(7, (i) => {
+      const a = 15 + i * 7;
+      return R(18, a, 76, 4, dark, 1.5) + R(a + 20, 2, 4, 68, dark, 1.5);
+    }) +
+    R(25, 8, 62, 56, c, 8) +
+    R(32, 14, 48, 44, dark, 5);
+  const bars = (n, x, y, gap) => N(n, (i) => R(x + i * gap, y, 5, 14, i === n - 1 ? gold : mint, 1.5));
+  const rack = (x, y, w, h) =>
+    R(x, y, w, h, dark, 5) + R(x + 5, y + 5, w - 10, h - 10, c, 3) + O(x + w - 12, y + h / 2, 3, gold);
+  const wave = (x, y, color) => arc(`M${x} ${y}q7 -26 14 0t14 0t14 0t14 0`, 3.5, color);
+  const arrow = (x, y, len, fill) => P(`M${x} ${y - 5}h${len - 13}v-8l15 13 -15 13v-8H${x}Z`, fill);
+  switch (type) {
+    case 'cpu':
       return (
-        line('M2 3l10 9 -10 9m16 0h18', c, 2.5) +
-        repeat(3, (i) => box(49, i * 9, 110 - i * 22, 5, 0.3 + 0.22 * i))
+        chip() +
+        N(4, (i) =>
+          R(36 + (i % 2) * 22, 18 + Math.floor(i / 2) * 20, 18, 16, [mint, light, light, gold][i], 2),
+        ) +
+        O(30, 13, 1.7, paper)
+      );
+    case 'npu':
+      return (
+        P('M56 0L101 21V51L56 72L11 51V21Z', c) +
+        P('M56 6L94 24V48L56 66L18 48V24Z', dark) +
+        N(3, (i) =>
+          N(3, (j) => L(`M${29 + i * 18} ${22 + j * 14}h18${j < 2 ? 'm-18 0l18 14' : ''}`, mint, 1.6)),
+        ) +
+        N(12, (i) =>
+          O(29 + (i % 4) * 18, 22 + Math.floor(i / 4) * 14, 4.6, [1, 6, 11].includes(i) ? gold : paper),
+        )
+      );
+    case 'gpu':
+      return (
+        R(8, 10, 96, 49, c, 6) +
+        R(16, 17, 80, 35, dark, 4) +
+        N(8, (i) => P(`M${21 + 9 * i} 45l5 -21h6l-5 21Z`, i % 3 === 0 ? gold : mint)) +
+        N(10, (i) => R(23 + i * 6, 59, 4, 7, gold, 1)) +
+        L('M6 4v61', dark, 4)
+      );
+    case 'dma':
+      return (
+        R(3, 12, 20, 48, dark, 5) +
+        R(89, 12, 20, 48, dark, 5) +
+        N(
+          3,
+          (i) =>
+            R(8, 18 + i * 13, 10, 9, i ? light : gold, 2) +
+            R(94, 18 + i * 13, 10, 9, i === 2 ? gold : mint, 2),
+        ) +
+        arrow(29, 23, 53, c) +
+        `<g transform="translate(112 72) rotate(180)">${arrow(29, 23, 53, '#d36c1e')}</g>`
+      );
+    case 'hbm':
+      return (
+        N(
+          4,
+          (i) =>
+            `<g transform="translate(0 ${3 + (3 - i) * 11})">` +
+            P('M12 14L56 1L100 14V21L56 35L12 21Z', dark) +
+            P('M12 14L56 1L100 14L56 28Z', i === 3 ? c : '#a592db') +
+            P('M56 28L100 14V21L56 35Z', c) +
+            N(4, (j) => L(`M${22 + j * 7} ${20 + j * 2.15}v3`, gold, 2.4)) +
+            '</g>',
+        ) + L('M36 18L56 12L76 18L56 24Z M46 15L66 21M46 21L66 15', paper, 1.6)
+      );
+    case 'sram':
+      return (
+        R(5, 9, 102, 54, c, 6) +
+        R(10, 14, 92, 44, dark, 3) +
+        N(18, (i) =>
+          R(
+            15 + (i % 6) * 14,
+            19 + Math.floor(i / 6) * 12,
+            11,
+            9,
+            [2, 8, 14].includes(i) ? gold : i < 6 ? mint : light,
+            1.5,
+          ),
+        ) +
+        N(9, (i) => R(15 + 10 * i, 63, 6, 5, gold, 1))
+      );
+    case 'cache':
+      return (
+        R(10, 7, 68, 58, dark, 8) +
+        N(4, (i) => R(17, 14 + i * 12, 52, 8, i === 1 ? gold : mint, 2)) +
+        P('M82 4L54 41H72L65 69L103 27H83L94 4Z', '#f39817')
+      );
+    case 'queue':
+      return (
+        L('M8 12H104M8 60H104', dark, 4) +
+        N(4, (i) => R(9 + i * 19, 21, 15, 30, i === 3 ? gold : c, 3)) +
+        arrow(86, 36, 21, dark)
+      );
+    case 'switch':
+      return (
+        R(6, 25, 100, 37, dark, 7) +
+        N(
+          6,
+          (i) =>
+            R(12 + i * 15, 32, 12, 14, light, 2) +
+            R(15 + i * 15, 39, 6, 8, c, 1) +
+            R(14 + i * 15, 51, 8, 4, i === 4 ? gold : mint, 1),
+        ) +
+        L('M24 16h64m-7 -7l7 7 -7 7M31 9l-7 7 7 7', c, 4)
+      );
+    case 'client':
+      return (
+        R(12, 4, 88, 53, dark, 6) +
+        R(18, 10, 76, 40, light, 2) +
+        R(43, 57, 26, 8, dark) +
+        R(32, 64, 48, 5, dark, 2) +
+        L('M29 22l9 8 -9 8M44 38h16', c, 4) +
+        P('M69 21L93 38L82 39L87 49L81 52L76 41L69 48Z', '#db6628')
+      );
+    case 'gateway':
+      return (
+        L('M12 36H36M67 36H78V12H99M78 36V60H99', dark, 4) +
+        O(12, 36, 7, gold) +
+        R(32, 9, 34, 54, c, 6) +
+        N(3, (i) => R(39, 17 + i * 14, 20, 8, light, 2)) +
+        N(3, (i) => O(99, 12 + i * 24, 7, i === 1 ? gold : c))
+      );
+    case 'api':
+      return (
+        R(10, 6, 92, 60, dark, 8) +
+        R(16, 21, 80, 39, c, 3) +
+        N(3, (i) => O(21 + i * 9, 14, 2.5, [hot, gold, mint][i])) +
+        L('M39 31l-12 10 12 9M73 31l12 10 -12 9M61 27L51 54', paper, 4)
+      );
+    case 'worker':
+      return N(
+        3,
+        (i) => rack(17, 3 + i * 23, 78, 20) + N(3, (j) => R(25 + j * 6, 9 + 23 * i, 3, 8, mint, 1)),
+      );
+    case 'db':
+      return N(
+        3,
+        (i) =>
+          `<g transform="translate(0 ${i * 18})">` +
+          P('M21 14V25C21 42 91 42 91 25V14Z', dark) +
+          P('M21 12V22C21 39 91 39 91 22V12Z', c) +
+          `<ellipse cx="56" cy="13" rx="35" ry="11" fill="${i ? '#beb2ed' : '#e0dbfb'}"/>` +
+          O(79, 25, 2.5, gold) +
+          '</g>',
+      );
+    case 'auth':
+      return (
+        P('M56 1L91 14Q91 56 56 71Q21 56 21 14Z', dark) +
+        P('M56 8L84 18Q84 50 56 64Q28 50 28 18Z', c) +
+        L('M41 35l11 11 19 -21', paper, 6)
+      );
+    case 'cloud':
+      return (
+        P('M27 59C-1 59 0 25 25 24C34 -1 73 -3 81 25C112 22 114 59 90 59Z', c) +
+        L('M42 38l14 -13 14 13M56 25v29', paper, 5) +
+        R(40, 63, 32, 5, gold, 2)
+      );
+    case 'storage':
+      return (
+        R(17, 4, 78, 64, dark, 7) +
+        R(24, 10, 64, 50, c, 4) +
+        O(54, 35, 22, light) +
+        O(54, 35, 10, dark) +
+        O(54, 35, 4, gold) +
+        P('M81 46L58 41L78 56Z', '#db6628') +
+        bars(3, 28, 55, 7)
+      );
+    case 'monitor':
+      return (
+        R(8, 5, 96, 54, dark, 6) +
+        R(15, 12, 82, 40, c, 3) +
+        L('M18 39h15l9 -13 9 16 9 -21 9 15h22', paper, 3) +
+        O(60, 21, 4, gold) +
+        R(44, 59, 24, 6, dark) +
+        R(32, 64, 48, 5, dark, 2)
+      );
+    case 'sensor':
+      return (
+        L('M56 38v24M38 66h36', dark, 6) +
+        O(56, 30, 10, c) +
+        N(2, (i) => {
+          const k = 16 + 12 * i;
+          return arc(
+            `M${56 - k} ${30 - k * 0.75}q${-k} ${k * 0.75} 0 ${k * 1.5}M${56 + k} ${30 - k * 0.75}q${k} ${k * 0.75} 0 ${k * 1.5}`,
+            4.5,
+            i ? c : dark,
+          );
+        })
+      );
+    case 'adc':
+      return (
+        P('M8 5H72L105 36L72 67H8Z', c) +
+        L('M15 36q6 -34 12 0t12 0', 3, paper) +
+        L('M49 47h9V36h10V25h12', 4, gold)
+      );
+    case 'dsp':
+      return chip() + L('M36 37h6l5 -11 7 20 7 -24 6 15h8', 3.6, mint) + O(61, 22, 3.5, gold);
+    case 'filter':
+      return P('M5 7H107L70 43V58L42 69V43Z', c) + wave(28, 24, paper) + R(49, 46, 14, 6, gold, 2);
+    case 'power':
+      return O(56, 36, 34, dark) + O(56, 36, 28, c) + P('M61 5L33 41H51L47 65L80 28H61Z', gold);
+    case 'clock':
+      return (
+        O(56, 36, 35, dark) +
+        O(56, 36, 29, paper) +
+        N(12, (i) => `<g transform="rotate(${30 * i} 56 36)">${R(54, 10, 4, 5, c, 1)}</g>`) +
+        L('M56 18v18l15 9', c, 5) +
+        O(56, 36, 5, hot)
       );
     default:
-      return line('M0 12' + repeat(4, () => 'q10 -21 20 0t20 0'), c, 2.6);
+      throw Error('알 수 없는 부품: ' + type);
   }
 }
+// Rebuild a small, static SVG vocabulary rather than injecting imported markup.
+const allowedTags = new Set('g path rect circle ellipse line polyline polygon'.split(' '));
+const shapeAttrs = new Set('x y width height cx cy r rx ry x1 x2 y1 y2 d points transform'.split(' '));
+const paints = new Set(
+  'color fill stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset fill-rule clip-rule opacity fill-opacity stroke-opacity'.split(
+    ' ',
+  ),
+);
+const parsedSymbols = new Map();
+function readSymbol(raw) {
+  if (typeof raw !== 'string' || raw.length > 262144)
+    throw Error('SVG는 256KB 이하의 텍스트여야 합니다.');
+  if (parsedSymbols.has(raw)) return parsedSymbols.get(raw);
+  const xml = raw
+    .trim()
+    .replace(/^<\?xml\s[^?]*\?>/, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(title|desc)\b[^>]*>[^<]*<\/\1>/g, '')
+    .trim();
+  const stack = [];
+  let pos = 0,
+    shapes = 0,
+    body = '',
+    viewport = '',
+    closed = false;
+  const tag = /<(\/?)([\w:-]+)([^<>]*)>/y,
+    attr = /\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  while (pos < xml.length) {
+    if (/\s/.test(xml[pos])) {
+      pos++;
+      continue;
+    }
+    tag.lastIndex = pos;
+    const match = tag.exec(xml);
+    if (!match || closed) throw Error('정적 SVG 도형만 지원합니다.');
+    pos = tag.lastIndex;
+    let [, end, name, tail] = match;
+    if (end) {
+      if (tail.trim() || stack.pop() !== name) throw Error('SVG 닫는 태그 오류');
+      if (name === 'svg') {
+        body += '</g>';
+        closed = true;
+      } else body += `</${name}>`;
+      continue;
+    }
+    const root = !stack.length,
+      empty = /\/\s*$/.test(tail);
+    tail = tail.replace(/\/\s*$/, '').trimEnd();
+    if (root ? name !== 'svg' || empty : !allowedTags.has(name))
+      throw Error(`지원하지 않는 SVG 태그: ${name}`);
+    if (stack.length > 40 || shapes > 3000) throw Error('SVG가 너무 복잡합니다.');
+    const fields = new Map();
+    let offset = 0;
+    function put(key, value) {
+      if (!paints.has(key) && !shapeAttrs.has(key) && key !== 'viewBox')
+        throw Error('지원하지 않는 SVG 속성: ' + key);
+      if (!/^[a-zA-Z0-9#%+,().\s-]*$/.test(value) || /url|javascript|expression|var\s*\(/i.test(value))
+        throw Error('외부 참조 또는 잘못된 SVG 값');
+      fields.set(key, value);
+    }
+    while (offset < tail.length) {
+      attr.lastIndex = offset;
+      const a = attr.exec(tail);
+      if (!a) throw Error('SVG 속성 형식 오류');
+      offset = attr.lastIndex;
+      const key = a[1],
+        v = (a[2] ?? a[3]).trim();
+      if (
+        /^(xmlns(:xlink)?|version|id|class|role|aria-[\w-]+|focusable|preserveAspectRatio|data-[\w-]+)$/.test(
+          key,
+        )
+      )
+        continue;
+      if (key === 'style') {
+        for (const pair of v.split(';').filter((s) => s.trim())) {
+          const i = pair.indexOf(':'),
+            k = pair.slice(0, i).trim();
+          if (!paints.has(k)) throw Error('허용되지 않는 SVG 스타일: ' + k);
+          put(k, pair.slice(i + 1).trim());
+        }
+      } else put(key, v);
+    }
+    if (root) {
+      const vb = fields
+        .get('viewBox')
+        ?.split(/[\s,]+/)
+        .map(Number) ?? [0, 0, parseFloat(fields.get('width')), parseFloat(fields.get('height'))];
+      if (vb.length !== 4 || !vb.every(Number.isFinite) || vb[2] <= 0 || vb[3] <= 0)
+        throw Error('SVG에 viewBox 또는 너비와 높이가 필요합니다.');
+      viewport = vb.join(' ');
+      for (const k of ['width', 'height', 'viewBox', 'x', 'y']) fields.delete(k);
+      if (!fields.has('fill')) fields.set('fill', '#172e40');
+    } else if (name !== 'g') shapes++;
+    body +=
+      '<' +
+      (root ? 'g' : name) +
+      [...fields].map(([k, v]) => ` ${k}="${v}"`).join('') +
+      (empty ? '/>' : '>');
+    if (!empty) stack.push(name);
+  }
+  if (!closed || stack.length || !shapes) throw Error('완전한 SVG 벡터 도형을 확인하세요.');
+  const clean = `<svg width="112" height="72" viewBox="${viewport}" preserveAspectRatio="xMidYMid meet">${body}</svg>`;
+  if (parsedSymbols.size > 200) parsedSymbols.clear();
+  parsedSymbols.set(raw, clean);
+  return clean;
+}
+export function privateSymbol(raw, c) {
+  return readSymbol(raw).replaceAll('currentColor', c);
+}
+export function presetOf(input, icons) {
+  const { name, detail = '', color = 'blue', type, icon, svg } = input;
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 128 ||
+    typeof detail !== 'string' ||
+    detail.length > 240 ||
+    typeof color !== 'string' ||
+    !Object.hasOwn(colors, color)
+  )
+    throw Error('부품의 이름, 설명, 색상을 확인하세요.');
+  const part = { name: name.trim().normalize('NFC'), detail, color };
+  if (svg !== undefined) {
+    readSymbol(svg);
+    part.svg = svg;
+  } else if (typeof type === 'string' && Object.hasOwn(parts, type)) part.type = type;
+  else if (typeof icon === 'string' && Object.hasOwn(icons, icon)) part.icon = icon;
+  else throw Error('부품에 SVG나 유효한 기본 부품 또는 아이콘이 필요합니다.');
+  return part;
+}
+export function readParts(filename, raw, icons) {
+  if (/\.svg$/i.test(filename))
+    return [presetOf({ name: filename.replace(/\.svg$/i, ''), svg: raw }, icons)];
+  const lib = JSON.parse(raw);
+  if (lib.format !== 'signal-parts/1' || !Array.isArray(lib.parts))
+    throw Error('Signal Sheet 부품 파일이 아닙니다.');
+  return lib.parts.map((p) => presetOf(p, icons));
+}
+
 export function block(n, icons) {
   const c = colors[n.color],
     p = Object.hasOwn(parts, n.type) ? parts[n.type] : null,
@@ -312,22 +640,16 @@ export function block(n, icons) {
       )
     );
   }
-  const frame = rect(-110, -68, 220, 136, 'white', 9, 'stroke="#b6c8d4" stroke-width="1.5"');
-  if (!kind)
-    return (
-      frame +
-      symbol(icons, icon, c, -27, -55, 54) +
-      text(0, 25, n.name, 19, ink, 650, 198, 'text-anchor="middle"') +
-      text(0, 49, n.detail, 15, muted, 500, 198, 'text-anchor="middle"')
-    );
+  const art = n.svg
+    ? privateSymbol(n.svg, c)
+    : kind
+      ? emblem(n.type, c)
+      : symbol(icons, icon, c, 22, 2, 68);
   return (
-    frame +
-    rect(-94, -50, 42, 42, c, 7, 'opacity=".09"') +
-    symbol(icons, icon, c, -88, -44, 30) +
-    text(-40, -32, n.name, 21, ink, 700, 138) +
-    text(-40, -8, n.detail, 15, muted, 500, 138) +
-    line('M-92 8H92', '#e3eaf0', 1) +
-    `<g transform="translate(-82 24)">${pattern(kind, c)}</g>`
+    rect(-110, -68, 220, 136, 'white', 11, 'stroke="#c7d5dd" stroke-width="1.5"') +
+    `<g transform="translate(-56 ${n.detail ? -59 : -51})">${art}</g>` +
+    text(0, n.detail ? 37 : 50, n.name, 21, ink, 710, 201, 'text-anchor="middle"') +
+    text(0, 57, n.detail, 15, muted, 500, 200, 'text-anchor="middle"')
   );
 }
 export const size = (n) => (n.bits ? [490, 44] : [110, 68]);

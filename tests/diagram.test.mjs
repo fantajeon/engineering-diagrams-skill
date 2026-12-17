@@ -68,3 +68,47 @@ test('waveform values align to rising edge and share an axis', () => {
   d.nodes[0].bits = '0';
   assert.throws(() => validate(d, icons), /칸 수/);
 });
+import { privateSymbol, presetOf, readParts } from '../skills/engineering-diagrams/kit/diagram.mjs';
+import { useParts } from '../skills/engineering-diagrams/scripts/personal.mjs';
+const localSVG = '<svg viewBox="0 0 10 20"><rect width="8" height="18" fill="currentColor"/></svg>';
+test('local parts retain aspect, theme and visibility without external files', () => {
+  const entry = readParts('입력단.svg', localSVG, icons)[0];
+  const catalog = new Map([
+    [entry.name, entry],
+    ['미사용', presetOf({ name: '미사용', type: 'gpu' }, icons)],
+  ]);
+  const d = normalize(useParts({ nodes: [{ id: 'rx', preset: '입력단', color: 'teal' }] }, catalog));
+  validate(d, icons);
+  const svg = render(d, icons, license);
+  assert.match(svg, /입력단/);
+  assert.match(svg, /viewBox="0 0 10 20"/);
+  assert.match(svg, /#00796f/);
+  assert.doesNotMatch(svg, /미사용|<script|file:|href=/);
+  assert.throws(() => useParts({ nodes: [{ preset: '누락' }] }, catalog), /찾을 수 없습니다/);
+});
+test('personal SVG rejects scripts, resource loads, hidden CSS and event handlers', () => {
+  for (const attack of [
+    '<image href="file:///etc/a"/>',
+    '<foreignObject/>',
+    '<script/>',
+    '<path onload="x()"/>',
+    '<style/>',
+    '<path fill="url(#bad)"/>',
+    '<path style="fill:url(http://bad)"/>',
+    '<use href="#p"/>',
+    '<path d="x"/><svg/>',
+    '<path fill="&#99;"/>',
+  ])
+    assert.throws(() => privateSymbol(`<svg viewBox="0 0 24 24">${attack}</svg>`, 'red'));
+});
+test('each stock component has a distinct silhouette', () => {
+  const drawings = Object.keys(parts).map((type) =>
+    render(
+      normalize({ nodes: [{ id: 'x', name: '', detail: '', color: 'blue', type }] }),
+      icons,
+      license,
+    ),
+  );
+  assert.equal(new Set(drawings).size, 24);
+  for (const s of drawings) assert.doesNotMatch(s, /NaN|undefined/);
+});

@@ -193,12 +193,17 @@ function download(name, content, mime) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   notify(`${link.download} 다운로드를 요청했습니다.`);
 }
-function saveHTML() {
-  const html = source.replace(
+function saveHTML(withShelf = false) {
+  const base = source.replace(
+    /(<script type="application\/json" id="personal">)[\s\S]*?(<\/script>)/,
+    (_, a, b) =>
+      a + (withShelf ? safeJSON({ format: 'signal-parts/1', parts: [...shelf.values()] }) : '') + b,
+  );
+  const html = base.replace(
     /(<script type="application\/json" id="project">)[\s\S]*?(<\/script>)/,
     (_, a, b) => a + safeJSON(doc) + b,
   );
-  download('.html', html, 'text/html;charset=utf-8');
+  download(withShelf ? '.personal.html' : '.html', html, 'text/html;charset=utf-8');
   dirty = false;
   $('saved').textContent = '저장 요청됨';
 }
@@ -227,6 +232,7 @@ function inspect() {
       .filter((l) => !l.lock && l.show)
       .map((l) => opt(l.id, l.name, n.layer))
       .join('')}</select>` +
+    (!n.from && !n.bits ? btn('savePart', '내 부품에 저장') : '') +
     btn('delete', '삭제', 'trash') +
     btn('close', '선택 해제', 'x', 'flat');
   for (const el of p.querySelectorAll('input,select'))
@@ -243,6 +249,7 @@ function inspect() {
       paint();
     }
     if (k === 'delete') remove(n);
+    if (k === 'savePart') savePreset(n);
   };
 }
 function remove(n) {
@@ -262,17 +269,17 @@ function destination() {
   const ok = (l) => l?.show && !l.lock;
   return (doc.layers.find((l) => l.id === activeLayer && ok(l)) ?? doc.layers.findLast(ok))?.id;
 }
-function add(type, icon) {
+function add(type, icon, preset) {
   const l = destination();
   if (!l) return notify('표시된 레이어의 잠금을 풀어 주세요.', true);
   const p = parts[type],
     n = {
       id: uid(),
       layer: l,
-      name: p?.[0] ?? icon.replace(/^brand-/, '').replaceAll('-', ' '),
+      name: preset?.name ?? p?.[0] ?? icon.replace(/^brand-/, '').replaceAll('-', ' '),
       detail: '',
       color: p?.[2] ?? 'blue',
-      ...(type ? { type } : { icon }),
+      ...(preset ?? (type ? { type } : { icon })),
     };
   let i = 0;
   do {
@@ -287,9 +294,164 @@ function add(type, icon) {
   selection = n.id;
   commit(() => doc.nodes.push(n), `${n.name} 추가 · ${doc.layers.find((x) => x.id === l).name}`);
 }
+const shelf = new Map(),
+  storeKey = 'signal-sheet.parts.1';
+let storageStatus = '',
+  pendingDelete = '',
+  filterText = '';
+const bundle = () => JSON.stringify({ format: 'signal-parts/1', parts: [...shelf.values()] });
+function loadShelf() {
+  try {
+    const raw = localStorage.getItem(storeKey);
+    if (raw) for (const p of readParts('personal.parts.json', raw, icons)) shelf.set(p.name, p);
+    storageStatus = '현재 브라우저에 보관합니다.';
+  } catch {
+    storageStatus = '브라우저 보관 불가 · 부품 파일을 저장하세요.';
+  }
+}
+function persistShelf() {
+  try {
+    localStorage.setItem(storeKey, bundle());
+    storageStatus = '이 브라우저에 저장했습니다.';
+  } catch {
+    storageStatus = '임시 보관 중 · 부품 파일을 저장하세요.';
+  }
+  panel();
+}
+function addToShelf(p) {
+  let key = p.name,
+    i = 2;
+  while (shelf.has(key)) {
+    if (JSON.stringify(shelf.get(key)) === JSON.stringify({ ...p, name: key })) return false;
+    key = p.name.slice(0, 116) + ' (' + i++ + ')';
+  }
+  shelf.set(key, { ...p, name: key });
+  return true;
+}
+async function readFiles(files, folder) {
+  const list = Array.from(files).filter(
+    (f) => /\.svg$|\.parts\.json$/i.test(f.name) || (!folder && /\.json$/i.test(f.name)),
+  );
+  if (!list.length) return notify('SVG 또는 .parts.json 파일을 선택하세요.', true);
+  if (list.length > 500 || list.reduce((s, f) => s + f.size, 0) > 12 * 1024 * 1024)
+    return notify('한 번에 500개, 총 12MB까지 가져올 수 있습니다.', true);
+  let count = 0,
+    skipped = 0;
+  const errors = [];
+  for (const f of list) {
+    try {
+      if (/\.svg$/i.test(f.name) && f.size > 262144) throw Error('SVG 최대 256KB');
+      for (const p of readParts(f.name, await f.text(), icons)) {
+        if (addToShelf(p)) count++;
+        else skipped++;
+      }
+    } catch (err) {
+      errors.push(f.name + ': ' + err.message);
+    }
+  }
+  filterText = '';
+  pendingDelete = '';
+  persistShelf();
+  notify(
+    `${count}개 추가 · 중복 ${skipped}개 · 제외 ${errors.length}개${errors.length ? ' · ' + errors[0] : ''}`,
+    !!errors.length,
+  );
+}
+function myPanel(p) {
+  p.innerHTML = `<div class="row"><strong class="grow">내 부품 ${shelf.size}개</strong><span class="dim">로컬</span></div><div class="row spaced"><button class="grow primary" data-action="files">파일 추가</button><button class="grow" data-action="folder">폴더 열기</button></div><p class="dim">SVG와 부품 JSON을 불러옵니다. 다른 PC나 새 HTML에서도 쓰려면 부품 파일을 저장하세요.</p><input class="wide" placeholder="내 부품 검색" aria-label="내 부품 검색" id="mineQ" value="${esc(filterText)}"><div id="mineList"></div><div class="stack spaced"><button data-action="backup">부품 파일 저장</button><button data-action="personalHTML">개인용 HTML 저장</button><small>개인용은 목록 전체, 상단 HTML 저장은 도면에 쓴 부품만 포함합니다.</small><small>${esc(storageStatus)}</small><details><summary>사용 방법</summary>블록을 선택한 뒤 ‘내 부품에 저장’을 누르세요. 목록의 그림을 누르면 도면에 추가됩니다. 선택한 블록의 이름과 설명을 두고 그림만 바꾸려면 ‘교체’를 누르세요.\n\n로컬 브라우저 보관은 파일 위치나 브라우저에 따라 달라집니다. 원본 도형은 파일당 256KB 이내의 정적 SVG를 사용하세요. 글자는 윤곽선으로 바꾸고, 이미지·외부 참조·스크립트·필터·그라디언트는 제거하세요.</details></div>`;
+  const draw = () => {
+    const shown = [...shelf.values()].filter((x) =>
+      (x.name + ' ' + x.detail).toLowerCase().includes(filterText.toLowerCase()),
+    );
+    $('mineList').innerHTML =
+      shown
+        .map(
+          (x) =>
+            `<div class="personal" data-key="${esc(x.name)}"><button class="tile" data-action="place" title="${esc(x.name)} 추가"><svg viewBox="-6 -6 124 84">${x.svg ? privateSymbol(x.svg, colors[x.color]) : x.type ? emblem(x.type, colors[x.color]) : symbol(icons, x.icon, colors[x.color], 22, 2, 68)}</svg></button><div class="grow"><strong>${esc(x.name)}</strong><div class="row">${btn('swap', '교체', null, 'flat')}${btn('dropPart', pendingDelete === x.name ? '삭제 확인' : '삭제', pendingDelete === x.name ? null : 'trash', 'flat')}</div></div></div>`,
+        )
+        .join('') ||
+      `<p class="dim">${shelf.size ? '검색 결과가 없습니다.' : '도면에서 블록을 선택해 저장하거나 SVG 파일을 여기에 끌어 놓으세요.'}</p>`;
+  };
+  $('mineQ').oninput = (e) => {
+    filterText = e.target.value;
+    draw();
+  };
+  draw();
+}
+function shelfAction(action, key) {
+  if (action === 'files' || action === 'folder')
+    return $(action === 'files' ? 'pickFiles' : 'pickFolder').click();
+  if (action === 'personalHTML') return saveHTML(true);
+  if (action === 'backup') {
+    if (!shelf.size) return notify('먼저 부품을 추가하세요.');
+    return download('.parts.json', bundle(), 'application/json');
+  }
+  const p = shelf.get(key);
+  if (!p) return;
+  if (action === 'place') return add(p.type, p.icon, p);
+  if (action === 'dropPart') {
+    if (pendingDelete !== key) {
+      pendingDelete = key;
+      panel();
+      return notify('내 부품에서만 지우려면 삭제 확인을 누르세요. 원본 파일은 유지됩니다.');
+    }
+    shelf.delete(key);
+    pendingDelete = '';
+    persistShelf();
+    notify('목록에서 삭제했습니다. 이미 배치한 부품은 유지됩니다.');
+  }
+  if (action === 'swap') {
+    const n = item(selection);
+    if (!n || n.from || n.bits || locked(n))
+      return notify('잠겨 있지 않은 블록을 먼저 선택하세요.', true);
+    commit(() => {
+      delete n.type;
+      delete n.icon;
+      delete n.svg;
+      const { name, detail, ...look } = p;
+      Object.assign(n, look);
+    }, `${n.name}의 심벌을 교체했습니다.`);
+  }
+}
+function savePreset(n) {
+  try {
+    const p = presetOf(n, icons),
+      added = addToShelf(p);
+    filterText = '';
+    tab = 4;
+    persistShelf();
+    notify(
+      added
+        ? '내 부품에 저장했습니다. 같은 모양을 새 도면에 추가할 수 있습니다.'
+        : '같은 부품이 이미 있습니다.',
+    );
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+for (const id of ['pickFiles', 'pickFolder'])
+  $(id).onchange = async (e) => {
+    const input = e.target;
+    await readFiles(input.files, id === 'pickFolder');
+    input.value = '';
+  };
+$('panel').ondragover = (e) => {
+  if (tab === 4) e.preventDefault();
+};
+$('panel').ondrop = (e) => {
+  e.preventDefault();
+  if (tab === 4) readFiles(e.dataTransfer.files, false);
+};
+loadShelf();
+if ($('personal').textContent.trim()) {
+  for (const part of readParts('personal.parts.json', $('personal').textContent, icons))
+    addToShelf(part);
+  tab = 4;
+  storageStatus = '개인용 HTML에서 불러왔습니다.';
+}
 function panel() {
   const p = $('panel');
-  $('tabs').innerHTML = ['부품', '아이콘', '레이어', '주석']
+  $('tabs').innerHTML = ['부품', '아이콘', '레이어', '주석', '내 부품']
     .map((x, i) =>
       btn(
         'tab' + i,
@@ -320,7 +482,7 @@ function panel() {
                   matching
                     .map(
                       ([k, [name, , color]]) =>
-                        `<button class="tile" data-part="${k}" aria-label="${name} 추가"><svg viewBox="-114 -72 228 144">${block({ name, type: k, color, detail: '' }, icons)}</svg>${name}</button>`,
+                        `<button class="tile" data-part="${k}" aria-label="${name} 추가"><svg viewBox="-9 -7 130 86">${emblem(k, colors[color])}</svg>${name}</button>`,
                     )
                     .join('') +
                   '</div>';
@@ -433,6 +595,7 @@ function panel() {
     );
   }
   if (tab === 3) reviewPanel(p);
+  if (tab === 4) myPanel(p);
 }
 function editLayer(id, k) {
   const i = doc.layers.findIndex((l) => l.id === id),
@@ -747,6 +910,7 @@ $('panel').onclick = (e) => {
   if (!b) return;
   const { part, symbol, action } = b.dataset;
   if (part || symbol) return add(part, symbol);
+  if (tab === 4) return shelfAction(action, b.closest('[data-key]')?.dataset.key);
   if (tab === 2) editLayer(b.closest('[data-layer]')?.dataset.layer, action);
   if (tab === 3) reviewAction(action, b.closest('[data-note]')?.dataset.note);
 };
@@ -783,7 +947,7 @@ $('dialog').onclose = () => {
   if (mode) setMode('');
 };
 for (const id of ['connect', 'annotate']) $(id).onclick = () => setMode(mode === id ? '' : id);
-$('save').onclick = saveHTML;
+$('save').onclick = () => saveHTML(false);
 $('svg').onclick = () => download('.svg', render(doc, icons, license), 'image/svg+xml');
 $('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');
 $('play').onclick = () => play(!playing);

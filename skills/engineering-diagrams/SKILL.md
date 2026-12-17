@@ -1,16 +1,23 @@
 ---
 name: "engineering-diagrams"
-description: "엔지니어링 시각화, 시스템 아키텍처, 칩·네트워크 블록도, 데이터 경로, 디지털 타이밍도, 레이어 및 프레임 주석 피드백을 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
+description: "엔지니어링 시각화, 시스템 아키텍처, 칩·네트워크 블록도, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어 및 프레임 주석 피드백을 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
 ---
 
 # Engineering diagrams
 
 Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built-ins. No build dependencies or runtime network. Reply in the user's language.
 
+## Personal components
+
+- Run `node "$SKILL/scripts/build.mjs" personal` to see the local directory and names. Prefer an explicit `--library /path/to/folder`, then `SIGNAL_LIBRARY`, then project-local `./signal-library/`. An Aside account install falls back to the account's `signal-library/` outside the installed skill. Keep the user's files out of the skill and Git. Do not replace them on update.
+- Scan static .svg and .parts.json files by name, including subfolders. Name each SVG after its component. Example node: `{"id":"rx","preset":"광링크","detail":"수신부","color":"teal"}`. Use `node "$SKILL/scripts/build.mjs" project.json /output/figure --library /path/to/folder`. Project properties override the preset. A missing or conflicting name is an error. Do not infer permission to publish personal assets.
+- In HTML, use 내 부품 > 파일 추가 or 폴더 열기. Click a drawing to add it or select a block and choose 교체. Choose 내 부품에 저장 on any configured block. Local browser storage availability depends on path and browser. 부품 파일 저장 backs up a portable bundle, e.g. `{"format":"signal-parts/1","parts":[{"name":"RX buffer","type":"queue","color":"blue","detail":"RX"}]}`. Use type, icon or a raw static svg string. 개인용 HTML 저장 embeds the entire list; top-level HTML 저장 embeds only used personal parts and the project's notes. Never share the private copy by default. SVG excludes annotations.
+- Use simple geometry, groups, transforms and fill/stroke attributes with viewBox or width/height, up to 256 KB per SVG. Convert text to outlines. External links, scripts, stylesheets, gradients, filters, animations and images are unsupported. Use currentColor for themed paint. File selection is not live folder sync. Reimport changes. Make the silhouette distinctive and check both the thumbnail and the exported SVG.
+
 ## Design the graph
 
 1. Establish the engineering event first: what enters, what changes it, where it ends. Check interface names, signal polarity, units and directions against the user's material. When inputs are illustrative, identify the example. Never infer core counts from a symbol or treat playback duration as latency.
-2. Run `node "$SKILL/scripts/build.mjs" list` for available templates and component IDs. Search with `node "$SKILL/scripts/build.mjs" icons circuit` or `icons brand-`. Read the nearest example in `kit/diagram.mjs`. Reuse `parts` for identical functions across figures. The 2D symbols and mini-patterns are schematic, not a physical layout or a quantitative chart. Use one color per role and name each transfer. For new patterns, extend the shared `block` renderer in a working copy, not a single exported diagram.
+2. Run `node "$SKILL/scripts/build.mjs" list` for available templates and component IDs. Search with `node "$SKILL/scripts/build.mjs" icons circuit` or `icons brand-`. Read the nearest example in `kit/diagram.mjs`. Reuse `parts` for identical functions across figures. The 2D pictograms are schematic, not a physical layout or a quantitative chart. Use one color per role and name each transfer. For new patterns, extend the shared `block` renderer in a working copy, not a single exported diagram.
 3. Write a JSON project in scratch. IDs must be unique ASCII letters, digits, `_` or `-`. Use `type` for a component or `icon` for a Tabler name without prefix. Use centers spaced 360 × 240, three columns by default. Blocks measure 220 × 136. Leave room for labels and keep routes short. Omit layers for a single sheet; otherwise order back to front. An edge requires both endpoints visible. Use identical positive step numbers for parallel transfers. Use separate data and control paths when they differ.
 
 ```json
