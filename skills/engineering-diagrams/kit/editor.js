@@ -34,12 +34,11 @@ const colorSelect = (id, v) =>
     .join('')}</select>`;
 const safeJSON = (v) => JSON.stringify(v).replaceAll('<', '\\u003c');
 function notify(s, error = false) {
-  $('status').textContent = s;
-  $('status').classList.toggle('error', error);
+  ui({ status: s, error });
 }
 function markDirty() {
   dirty = true;
-  $('saved').textContent = '변경됨';
+  ui({ saved: '변경됨' });
 }
 function commit(fn, msg = '수정했습니다.', refresh = false) {
   const before = structuredClone(doc);
@@ -88,15 +87,14 @@ function fit() {
     Math.max(0.05, Math.min((w.clientWidth - pad) / v.width, (w.clientHeight - pad) / v.height)) * zoom;
   $('paper').style.width = v.width * ratio + 'px';
   $('paper').style.height = v.height * ratio + 'px';
-  $('fit').textContent = Math.round(100 * zoom) + '%';
+  ui({ zoom: Math.round(100 * zoom) });
 }
 function play(v) {
   playing = v && tl.frames > 1;
   last = performance.now();
-  $('play').innerHTML = glyph(playing ? 'player-pause' : 'player-play');
-  $('play').ariaLabel = playing ? '일시 정지' : '재생';
-  $('play').disabled = tl.frames < 2;
+  ui({ playing });
 }
+let rate = 1;
 let manualCell = null;
 function spanLabel(a) {
   if (a.endFrame === undefined) return '전체';
@@ -316,62 +314,26 @@ function syncSpans() {
 const readings = new Map();
 let testing = doc.nodes.some((n) => n.control),
   acting = null;
-function setupControls() {
-  for (const id of ['controlCSS', 'controlMode', 'controlConfig', 'readoutCard']) $(id)?.remove();
-  const css = document.createElement('style');
-  css.id = 'controlCSS';
-  css.textContent = `
-  #controlMode{border-color:#78a8a3}#controlMode[aria-pressed=true]{color:white;background:#006f65}
-  @media(min-width:781px){#resetControls{display:none}} @media(max-width:780px){#resetPanel{display:none}}
-  #stage{position:relative}#readoutCard{position:absolute;z-index:6;background:white;box-shadow:0 6px 24px #16304229;border:1px solid #b8ccd5;border-top:4px solid #00796f;border-radius:8px;padding:14px 16px;width:min(345px,94%);max-height:65%;overflow:auto;overflow-wrap:anywhere}#readoutCard p{white-space:pre-wrap;margin:10px 0 0;line-height:1.65}#readoutCard strong{font-size:17px}#readoutCard button{padding:4px 9px}
-  #controlConfig select,#controlConfig textarea,#controlConfig input:not([type=checkbox]){width:100%}#controlConfig output{display:block;color:#ae3910;margin:8px 0}#controlConfig .row{justify-content:flex-end;margin-top:12px}
-  #paper [data-quick-cell]{cursor:pointer}#paper [data-quick-cell]:hover rect,#paper [data-act]:hover>rect:first-child,#paper [data-act]:focus-visible>rect:first-child{stroke:#068f80;stroke-width:3px}#paper [data-act]{cursor:pointer;outline:none}#paper [data-act=lift]{cursor:ns-resize}#paper [data-act=turn]{cursor:grab}
-  .controlRow{border-bottom:1px solid #dae4ea;padding:13px 0;display:grid;gap:9px}.controlRow strong{font-size:15px}.controlRow output{color:#006d63;font-weight:650;font-variant-numeric:tabular-nums}.controlRow label{font-size:13px}.stepKnob{width:103px;touch-action:none;cursor:grab;display:block;outline-offset:1px}.stepKnob:focus-visible{outline:2px solid #00796f}.handStation{display:flex;justify-content:space-evenly;align-items:center;padding:8px 0;margin-block:8px;background:#f1f6f8;border-radius:7px}.handStation input[type=range]{writing-mode:vertical-lr;direction:rtl;height:103px;width:26px;touch-action:none}.handStation output{text-align:center;display:block;font-weight:650;color:#006b62;font-variant-numeric:tabular-nums}.handStation label{text-align:center;font-size:12px;color:#455d70}.handStation>div{display:grid;justify-items:center}.controlRow .handStation{margin:0}.controlRow .handStation input[type=range]{height:90px}#controlStatus{white-space:normal}body.present .stagehead>#controlMode{display:inline-flex}
-  @media(max-width:1100px){.stagehead{flex-wrap:wrap;gap:3px}.stagehead button{padding:6px}}
-  `;
-  document.head.append(css);
-  $('connect').insertAdjacentHTML(
-    'beforebegin',
-    `<button id="controlMode">${glyph('hand-click')}<span>조작</span></button>`,
-  );
-  $('stage').insertAdjacentHTML(
-    'beforeend',
-    '<section id="readoutCard" hidden role="region" aria-label="설명 오버레이"><div class="row"><strong class="grow"></strong><button aria-label="설명 닫기">닫기</button></div><p></p></section>',
-  );
-  document.body.insertAdjacentHTML(
-    'beforeend',
-    '<dialog id="controlConfig" aria-labelledby="configTitle"></dialog>',
-  );
-  $('readoutCard').querySelector('button').onclick = closeCard;
-  $('controlMode').onclick = () => {
-    if (markup) return notify('주석을 저장하거나 취소한 뒤 조작하세요.', true);
-    if (!testing && !doc.nodes.some((n) => n.control)) {
-      const n = item(selection) ?? doc.nodes.find((n) => !n.bits && !locked(n));
-      if (n && !n.bits && !n.from && !locked(n)) return configure(n);
-      return notify('먼저 잠기지 않은 부품을 선택하세요.', true);
-    }
-    switchTesting(!testing);
-  };
+function toggleControls() {
+  if (markup) return notify('주석을 저장하거나 취소한 뒤 조작하세요.', true);
+  if (!testing && !doc.nodes.some((n) => n.control)) {
+    const n = item(selection) ?? doc.nodes.find((n) => !n.bits && !locked(n));
+    if (n && !n.bits && !n.from && !locked(n)) return configure(n);
+    return notify('먼저 잠기지 않은 부품을 선택하세요.', true);
+  }
+  switchTesting(!testing);
 }
+let openCard = false;
 function closeCard() {
-  if (!$('readoutCard').hidden) notify('설명창을 닫았습니다.');
-  $('readoutCard').hidden = true;
+  if (!openCard) return;
+  openCard = false;
+  ui({ card: null });
+  notify('설명창을 닫았습니다.');
 }
-function showCard(title, message, element) {
+function showCard(title, message, anchor) {
   play(false);
-  const card = $('readoutCard');
-  card.querySelector('strong').textContent = title;
-  card.querySelector('p').textContent = message;
-  card.hidden = false;
-  const a = element.getBoundingClientRect(),
-    b = $('stage').getBoundingClientRect();
-  card.style.left =
-    clamp(a.left + a.width / 2 - b.left - card.offsetWidth / 2, 6, b.width - card.offsetWidth - 6) +
-    'px';
-  const y = a.top - b.top - card.offsetHeight - 12;
-  card.style.top =
-    clamp(y >= 42 ? y : a.bottom - b.top + 10, 6, b.height - card.offsetHeight - 6) + 'px';
-  card.scrollTop = 0;
+  openCard = true;
+  ui({ card: { title, message, anchor } });
   notify(title + ' · 설명을 열었습니다.');
 }
 function switchTesting(on) {
@@ -475,38 +437,6 @@ function knobValue(angle, previous) {
   if (Math.abs(angle) > 135) return previous < 50 ? 0 : 100;
   return (angle + 135) / 2.7;
 }
-function bindKnob(el, max, read, change) {
-  const drag = (e) => {
-    const b = el.getBoundingClientRect(),
-      x = e.clientX - b.left - b.width / 2,
-      y = e.clientY - b.top - b.height / 2;
-    if (Math.hypot(x, y) > 7)
-      change(Math.round((max * knobValue(knobAngle(x, y), (read() * 100) / max)) / 100));
-  };
-  el.onpointerdown = (e) => {
-    if (e.button !== 0) return;
-    el.setPointerCapture(e.pointerId);
-    drag(e);
-  };
-  el.onpointermove = (e) => {
-    if (el.hasPointerCapture(e.pointerId)) drag(e);
-  };
-  el.onkeydown = (e) => {
-    const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, Home: -max, End: max }[e.key];
-    if (d == null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    change(clamp(read() + d, 0, max));
-  };
-}
-function knobHTML(label, max) {
-  return `<svg class="stepKnob" viewBox="-52 -52 104 104" role="slider" tabindex="0" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${max}"></svg>`;
-}
-function setKnob(el, value, max) {
-  if (el.getAttribute('aria-valuenow') === String(value)) return;
-  el.setAttribute('aria-valuenow', value);
-  el.innerHTML = knobFace((value * 100) / max, colors.teal);
-}
 function currentValue(n) {
   return readings.get(n.id) ?? n.control.value;
 }
@@ -516,7 +446,6 @@ function nodeElement(id) {
 function syncActuator(n) {
   const v = currentValue(n),
     c = n.control,
-    row = $('control-' + n.id),
     target = nodeElement(c.target),
     el = nodeElement(n.id);
   if (!el) return;
@@ -533,20 +462,24 @@ function syncActuator(n) {
       el.setAttribute('aria-value' + k, x);
   }
   if (c.kind === 'press') el.setAttribute('aria-pressed', String(!!v));
-  if (!row) return;
-  row.querySelector('output').textContent = target ? label : '대상 숨김';
-  const dial = row.querySelector('.stepKnob'),
-    slider = row.querySelector('input'),
-    button = row.querySelector('button');
-  if (dial) setKnob(dial, v, 100);
-  if (slider) slider.value = v;
-  if (button) {
-    button.disabled = !target;
-    if (c.kind === 'press') {
-      button.textContent = v ? '끄기' : '켜기';
-      button.setAttribute('aria-pressed', String(!!v));
-    }
-  }
+}
+function controlState() {
+  return tl.nodes
+    .filter((n) => n.control)
+    .map((n) => {
+      const { kind, target } = n.control,
+        value = currentValue(n);
+      return {
+        id: n.id,
+        name: n.name,
+        kind,
+        type: controlNames[kind],
+        target: item(target).name,
+        disabled: !tl.map.has(target),
+        value,
+        label: controlLabel(n.control, value),
+      };
+    });
 }
 function changeControl(n, value) {
   const c = n.control,
@@ -565,37 +498,8 @@ function changeControl(n, value) {
   }
   syncActuator(n);
   const label = `${n.name} → ${t.name} · ${controlLabel(c, v)}`;
-  if ($('controlStatus')) $('controlStatus').textContent = label;
+  ui({ controls: controlState(), controlStatus: label });
   notify('HTML은 설정한 초깃값으로 열립니다. 현재 모습은 SVG로 저장하세요.');
-}
-function controlPanel(p) {
-  const controls = tl.nodes.filter((n) => n.control);
-  p.innerHTML =
-    '<h3>조작</h3><p class="dim">도면이나 아래 조작부를 사용하세요. 편집으로 돌아가면 초깃값으로 복원됩니다.</p>' +
-    controls
-      .map((n) => {
-        const c = n.control;
-        return `<div class="controlRow" id="control-${n.id}"><div class="row"><strong class="grow">${esc(n.name)}</strong><output></output></div><span class="dim">${esc(controlNames[c.kind])} → ${esc(item(c.target).name)}</span>${c.kind === 'lift' ? `<input aria-label="${esc(n.name)} 조절" type="range" min="0" max="100">` : c.kind === 'turn' ? `<div class="handStation">${knobHTML(n.name + ' 다이얼', 100)}</div>` : `<button>${c.kind === 'press' ? '켜기' : '설명 보기'}</button>`}</div>`;
-      })
-      .join('') +
-    '<button class="wide spaced" id="resetPanel">초기화</button>';
-  for (const n of controls) {
-    const row = $('control-' + n.id),
-      knob = row.querySelector('.stepKnob'),
-      slider = row.querySelector('input'),
-      button = row.querySelector('button');
-    if (slider) slider.oninput = () => changeControl(n, +slider.value);
-    if (knob)
-      bindKnob(
-        knob,
-        100,
-        () => currentValue(n),
-        (v) => changeControl(n, v),
-      );
-    if (button) button.onclick = () => changeControl(n, 100 - currentValue(n));
-    syncActuator(n);
-  }
-  $('resetPanel').onclick = resetPanel;
 }
 function resetPanel() {
   readings.clear();
@@ -655,33 +559,8 @@ function keyControl(e) {
   e.preventDefault();
   return true;
 }
-function quickStation() {
-  const count = tl.events.length;
-  return `<div class="handStation" id="quickStation"><div><input type="range" min="1" max="${count}" aria-label="단계 슬라이더" id="quickSlider"><label for="quickSlider">단계 이동</label></div><div>${knobHTML('단계 다이얼', count - 1)}<output></output></div></div><div class="dim">숫자 칸을 누르면 해당 값의 역할이 표시됩니다.</div>`;
-}
-function bindQuickStation() {
-  const go = (i) => {
-    play(false);
-    seek(i * 24 + 20);
-  };
-  $('quickSlider').oninput = (e) => go(+e.target.value - 1);
-  bindKnob(
-    $('quickStation').querySelector('.stepKnob'),
-    tl.events.length - 1,
-    () => Math.floor(frame / 24),
-    go,
-  );
-  syncQuickStation();
-}
 function syncQuickStation() {
-  const i = Math.floor(frame / 24),
-    count = tl.events.length,
-    station = $('quickStation');
-  if (station) {
-    $('quickSlider').value = i + 1;
-    station.querySelector('output').textContent = `${i + 1} / ${count} 단계`;
-    setKnob(station.querySelector('.stepKnob'), i, count - 1);
-  }
+  const i = Math.floor(frame / 24);
   const layer = svg.querySelector('#layer-diagram');
   if (!layer || layer.dataset.visible === String(i)) return;
   layer.dataset.visible = i;
@@ -710,15 +589,6 @@ function explainQuick(el) {
   showCard(`값 ${v} · 위치 [${index}]`, role + (moved ? `\n이동 경로  [${j}] → [${other}]` : ''), el);
 }
 
-function updateQuickStep() {
-  if (doc.study?.kind !== 'quick' || !$('quickCount')) return;
-  const i = Math.floor(frame / 24),
-    e = tl.events[i];
-  $('quickCount').textContent = e.label;
-  $('backStep').disabled = i === 0;
-  $('aheadStep').disabled = i === tl.events.length - 1;
-  $('nextSplit').disabled = !tl.events.some((v, j) => j > i && v.type === 'split');
-}
 function seek(i) {
   if (manualCell) {
     manualCell = null;
@@ -731,35 +601,28 @@ function seek(i) {
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   if (doc.study?.kind === 'quick') syncQuickStation();
   svg.setCurrentTime((frame + 0.001) / 12);
-  $('frame').value = frame;
-  updateQuickStep();
-  if (isProjected() && $('boardMessage'))
-    $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
-  syncSpans();
-  $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
-  const step = tl.steps[Math.floor(frame / 24)],
+  const index = Math.floor(frame / 24),
+    step = tl.steps[index],
     f = frame % 24;
-  if (tl.math) {
-    $('phase').textContent =
-      tl.math.mode === 'unit'
-        ? 'θ = ' + round((frame * 360) / (tl.frames - 1)) + '°'
-        : '표본 ' + (frame + 1) + ' / ' + tl.frames;
-    return;
-  }
+  if (isProjected() && $('boardMessage')) $('boardMessage').textContent = tl.events[index].message;
+  syncSpans();
   flagStep();
-  if (tl.events) {
-    $('phase').textContent = (step || 1) + '단계 · ' + tl.events[Math.floor(frame / 24)].label;
-    return;
-  }
-  $('phase').textContent = step
-    ? `${step}단계 · ${f < 3 ? '출발 준비' : f < 18 ? '전송 중' : '도착'}`
-    : tl.wave
-      ? `신호 ${1 + Math.floor(frame / 6)}칸`
-      : '연결 없음';
+  const phase = tl.math
+    ? tl.math.mode === 'unit'
+      ? 'θ = ' + round((frame * 360) / (tl.frames - 1)) + '°'
+      : '표본 ' + (frame + 1) + ' / ' + tl.frames
+    : tl.events
+      ? (step || 1) + '단계 · ' + tl.events[index].label
+      : step
+        ? step + '단계 · ' + (f < 3 ? '출발 준비' : f < 18 ? '전송 중' : '도착')
+        : tl.wave
+          ? '신호 ' + (1 + Math.floor(frame / 6)) + '칸'
+          : '연결 없음';
+  ui({ frame, phase });
 }
 function tick(t) {
   if (playing) {
-    const interval = 1000 / (12 * Number($('speed').value)),
+    const interval = 1000 / (12 * rate),
       delta = Math.floor((t - last) / interval);
     if (delta > 0) {
       last += interval * delta;
@@ -801,25 +664,12 @@ function paint(view) {
   $('paper').innerHTML = s.replace(/<\/svg>$/, () => overlay + '</svg>');
   svg = $('paper').firstElementChild;
   svg.pauseAnimations();
-  $('timeline').hidden = testing && tl.frames === 1;
-  $('controlMode').hidden = !!doc.study || !doc.nodes.some((n) => !n.bits);
-  $('controlMode').title = testing ? '편집 모드로 돌아가기' : '조작 모드 또는 동작 설정';
-  $('controlMode').setAttribute('aria-pressed', String(testing));
-  $('controlMode').querySelector('span').textContent = testing ? '편집' : '조작';
-  $('tabs').hidden = testing;
-  for (const k of ['connect', 'annotate', 'straight', 'bezier', 'picture', 'undo', 'redo'])
-    $(k).hidden = testing;
   if (testing) for (const n of tl.nodes) if (n.control) syncActuator(n);
   if (!document.body.classList.contains('present') && showNotes)
     for (const a of doc.notes)
       if (a.mark && a.done !== a.rev && a.placed !== a.rev)
         $('placed-' + a.id)?.setAttribute('visibility', 'hidden');
   if (n?.from) svg.querySelector(`[data-item="${n.id}"] path`)?.setAttribute('stroke', '#d1ece7');
-  $('frame').max = tl.frames - 1;
-  $('marks').innerHTML = repeat(
-    Math.ceil(tl.frames / tl.stride),
-    (i) => '<i style="left:' + (100 * i * tl.stride) / tl.frames + '%"></i>',
-  );
   drawLanes();
   seek(frame);
   if (!view) {
@@ -828,22 +678,40 @@ function paint(view) {
   }
   $('paper').style.cursor =
     isProjected() && !mode && !markup && !boardLocked() ? (boardDrag ? 'grabbing' : 'grab') : '';
-  $('connect').disabled = !!doc.study;
-  $('summary').textContent = testing
+  const summary = testing
     ? '조작부 ' + tl.nodes.filter((n) => n.control).length + '개 · HTML 저장 시 동작 유지'
     : tl.math
       ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
       : doc.study
         ? tl.events.length + '단계 · 12 fps · 120 BPM'
         : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
-  $('template').value = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
+  const example = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
+  const lesson = isLesson() ? { ...doc.study, title: doc.title, events: tl.events } : null;
+  ui({
+    summary,
+    example,
+    lesson,
+    mode,
+    study: !!doc.study,
+    canTest: !doc.study && doc.nodes.some((n) => !n.bits),
+    placing: !!markup,
+    frames: tl.frames,
+    stride: tl.stride,
+    testing,
+    controls: testing ? controlState() : [],
+    pending: doc.notes.filter((n) => n.rev !== n.done).length,
+    firstTab: ['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)
+      ? '구조'
+      : doc.study
+        ? '입력'
+        : '부품',
+  });
 }
 function setMode(v) {
   mode = v;
   startId = '';
   $('paper').classList.toggle('pick', !!mode);
-  for (const k of ['connect', 'annotate', 'straight', 'bezier'])
-    $(k).classList.toggle('active', mode === k);
+  ui({ mode });
   if (v) play(false);
   if (toolNames[v])
     return notify(toolNames[v] + ' 주석: 시작점에서 끝점까지 끌어 주세요. Esc로 취소합니다.');
@@ -876,19 +744,16 @@ function saveHTML(withShelf = false) {
   );
   download(withShelf ? '.personal.html' : '.html', html, 'text/html;charset=utf-8');
   dirty = false;
-  $('saved').textContent = '저장 요청됨';
+  ui({ saved: '저장 요청됨' });
 }
 function inspect() {
   const n = item(selection),
-    p = $('inspect');
+    p = $('properties');
   p.onclick = null;
-  $('undo').disabled = !undo.length;
-  $('redo').disabled = !redo.length;
-  if (testing) {
-    p.innerHTML =
-      '<button id="leaveControls">편집으로 돌아가기</button><button id="resetControls">초기화</button><span id="controlStatus" class="grow dim">도면과 왼쪽 패널의 조작값이 함께 바뀝니다.</span>';
-    $('leaveControls').onclick = () => switchTesting(false);
-    $('resetControls').onclick = resetPanel;
+  ui({ canUndo: !!undo.length, canRedo: !!redo.length });
+  if (testing || isLesson()) {
+    p.replaceChildren();
+    if (testing) ui({ controlStatus: '도면과 왼쪽 패널의 조작값이 함께 바뀝니다.' });
     return;
   }
   if (tl.math) {
@@ -920,27 +785,6 @@ function inspect() {
       fit();
     };
     $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
-    return;
-  }
-  if (doc.study?.kind === 'quick') {
-    p.innerHTML =
-      '<button id="quickFirst">처음</button><button id="backStep">이전 단계</button><button id="aheadStep">다음 단계</button><button id="nextSplit">다음 분할</button><button id="lastStep">정렬 결과</button><span id="quickCount" class="dim grow"></span>';
-    const go = (i) => {
-      play(false);
-      seek(i * 24 + 20);
-    };
-    $('quickFirst').onclick = () => {
-      play(false);
-      seek(0);
-    };
-    $('backStep').onclick = () => go(Math.max(0, Math.floor(frame / 24) - 1));
-    $('aheadStep').onclick = () => go(Math.min(tl.events.length - 1, Math.floor(frame / 24) + 1));
-    $('lastStep').onclick = () => go(tl.events.length - 1);
-    $('nextSplit').onclick = () => {
-      const next = tl.events.findIndex((v, i) => i > Math.floor(frame / 24) && v.type === 'split');
-      go(next < 0 ? tl.events.length - 1 : next);
-    };
-    updateQuickStep();
     return;
   }
   if (!n && doc.study) {
@@ -1205,6 +1049,60 @@ function savePreset(n) {
     notify(e.message, true);
   }
 }
+const savedDrawing = $('savedDrawing');
+if (savedDrawing?.textContent.trim()) {
+  const drawing = JSON.parse(savedDrawing.textContent);
+  validate(drawing, icons);
+  examples['기존 도면 · ' + drawing.title] = drawing;
+}
+function zoomTo(v) {
+  zoom = clamp(v, 0.4, 4);
+  fit();
+}
+function scrub(i) {
+  play(false);
+  seek(i);
+}
+const ui = SignalSheetUI.mount($('app'), {
+  examples: Object.keys(examples),
+  choose: chooseTemplate,
+  glyph,
+  save: () => saveHTML(false),
+  motion: exportMotion,
+  svg: exportStill,
+  undo: () => historyMove(undo, redo),
+  redo: () => historyMove(redo, undo),
+  controlMode: toggleControls,
+  mode: (k) => {
+    if (k === 'picture') {
+      play(false);
+      setMode('');
+      choosePhoto('new');
+      return;
+    }
+    setMode(mode === k ? '' : k);
+  },
+  minus: () => zoomTo(zoom - 0.2),
+  fit: () => zoomTo(1),
+  plus: () => zoomTo(zoom + 0.2),
+  present: togglePresentation,
+  selectTab: (i) => {
+    tab = i;
+    panel();
+  },
+  reset: resetPanel,
+  act: (id, v) => changeControl(item(id), v),
+  close: closeCard,
+  dial: (v) => knobFace(v, colors.teal),
+  position: (x, y, v) => knobValue(knobAngle(x, y), v),
+  calculate,
+  go: (i) => scrub(i * 24 + 20),
+  seek: scrub,
+  play: () => play(!playing),
+  speed: (v) => {
+    rate = v;
+  },
+});
 for (const id of ['pickFiles', 'pickFolder'])
   $(id).onchange = async (e) => {
     const input = e.target;
@@ -1258,8 +1156,7 @@ function mathPanel(p) {
  ${!table && !unit ? '<details open><summary>입력할 수 있는 수식</summary>+, -, *, /, ^, %, ( ), pi, e\n삼각함수는 라디안입니다.\nsin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, abs, sqrt, cbrt, exp, ln, log, log2, log10, min, max, floor, ceil, round, sign, pow, hypot\nlog는 자연로그입니다.</details>' : ''}</div>`;
   if (unit) {
     $('openPlot').onclick = () => {
-      $('template').value = '함수 그래프';
-      $('template').dispatchEvent(new Event('change'));
+      chooseTemplate('함수 그래프');
     };
     for (const b of p.querySelectorAll('[data-angle]'))
       b.onclick = () => {
@@ -1548,8 +1445,7 @@ function stepPanel(p) {
       if (b) showServerPart(Number(b.dataset.jump));
     };
     $('arrangeServer').onclick = () => {
-      $('template').value = '서버 부품 · 자유 배치';
-      $('template').dispatchEvent(new Event('change'));
+      chooseTemplate('서버 부품 · 자유 배치');
       $('partQ').value = '서버';
       $('partQ').dispatchEvent(new Event('input'));
     };
@@ -1601,176 +1497,38 @@ function stepPanel(p) {
     return;
   }
   if (tl.math) return mathPanel(p);
-  const { kind, input, right } = doc.study,
-    mat = kind === 'matrix',
-    seq = kind === 'sequence',
-    quick = kind === 'quick',
-    sort = kind === 'sort';
-  const hint = quick
-    ? '−99부터 99까지 정수 1~10개를 쉼표나 공백으로 구분하세요. 같은 값도 넣을 수 있습니다.'
-    : kind === 'heap'
-      ? '삽입 순서대로 정수 1~15개를 적으세요.'
-      : mat
-        ? '한 줄에 한 행씩 입력하세요. 최대 4×4, 정수 −99~99입니다.'
-        : seq
-          ? '참여자 순서대로 1부터 번호를 붙입니다. 한 줄에 메시지 하나를 적으세요.'
-          : sort
-            ? '정수 2~8개를 쉼표로 구분하세요.'
-            : '숫자를 넣고, 꺼낼 자리에는 - 를 적으세요.';
-  const field = (id, name, value, rows) =>
-    '<label for="' +
-    id +
-    '">' +
-    name +
-    '</label><textarea spellcheck="false" id="' +
-    id +
-    '" rows="' +
-    rows +
-    '">' +
-    esc(value.replaceAll(/; */g, '\n')) +
-    '</textarea>';
-  p.innerHTML =
-    '<h3>' +
-    esc(doc.title) +
-    '</h3><p class="dim">' +
-    hint +
-    '</p><div class="stack">' +
-    field('inputA', mat ? '행렬 A' : seq ? '참여자' : '입력', input, mat ? 3 : 2) +
-    (mat || seq ? field('inputB', seq ? '메시지' : '행렬 B', right, seq ? 7 : 3) : '') +
-    '<button class="primary" id="recalc">입력 적용</button></div>' +
-    (quick
-      ? '<div class="row spaced"><button id="quickMix" class="grow">섞기</button><button id="quickTies" class="grow">중복 예제</button></div>' +
-        quickStation() +
-        '<h3>칸 색상</h3><div class="grid" style="font-size:13px">' +
-        [
-          ['#b84914', '피벗'],
-          ['#255ab8', '비교할 값'],
-          ['#6948a3', '교환 상대'],
-          ['#007568', '확정'],
-        ]
-          .map(
-            ([c, t]) =>
-              '<span class="row"><i style="background:' +
-              c +
-              ';width:12px;height:12px;border-radius:3px"></i>' +
-              t +
-              '</span>',
-          )
-          .join('') +
-        '</div><p class="dim">[ ] 안은 0부터 시작하는 위치입니다. 같은 칸끼리는 교환 횟수에 넣지 않습니다.</p>'
-      : '') +
-    '<h3>단계 선택</h3><div class="stack" id="stepList" ' +
-    (quick ? 'style="max-height:36vh;overflow:auto;gap:4px;padding:3px"' : '') +
-    '>' +
-    tl.events
-      .map(
-        (e, i) =>
-          '<button data-jump="' +
-          i +
-          '" title="' +
-          esc(e.message) +
-          '">' +
-          (i + 1) +
-          '. ' +
-          esc(e.label) +
-          (mat && e.k >= 0
-            ? ' · ' + (e.k + 1) + '항'
-            : sort && e.i >= 0
-              ? ' · ' + e.before[e.i] + ', ' + e.before[e.i + 1]
-              : '') +
-          '</button>',
-      )
-      .join('') +
-    '</div>';
-  if (quick) {
-    bindQuickStation();
-    $('quickTies').onclick = () => {
-      $('inputA').value = '4, -2, 4, 1, 0, -2, 4';
-      $('recalc').click();
-    };
-    $('quickMix').onclick = () => {
-      const a = $('inputA')
-        .value.trim()
-        .split(/[,\s]+/);
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      $('inputA').value = a.join(', ');
-      $('recalc').click();
-    };
-  }
-  $('recalc').onclick = () => {
-    const input = $('inputA').value,
-      right = $('inputB')?.value ?? '';
-    play(false);
-    frame = 0;
-    commit(
-      () => {
-        doc.study = { kind, input, right };
-      },
-      '입력값으로 단계를 다시 계산했습니다.',
-      true,
-    );
-  };
-  $('stepList').onclick = (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    play(false);
-    seek(+b.dataset.jump * 24 + 20);
-  };
-  flagStep();
+}
+function isLesson() {
+  return (
+    !!doc.study &&
+    ['quick', 'heap', 'matrix', 'sequence', 'stack', 'queue', 'sort'].includes(doc.study.kind)
+  );
+}
+function calculate(kind, input, right) {
+  play(false);
+  frame = 0;
+  commit(
+    () => {
+      doc.study = { kind, input, right };
+    },
+    '입력값으로 단계를 다시 계산했습니다.',
+    true,
+  );
 }
 function flagStep() {
-  if (doc.study?.kind === 'quick' && $('stepList')) {
-    const list = $('stepList'),
-      next = list.children[Math.floor(frame / 24)];
-    if (!next || next.classList.contains('active')) return;
-    list.querySelector('.active')?.classList.remove('active');
-    next.classList.add('active');
-    const b = next.getBoundingClientRect(),
-      p = list.getBoundingClientRect();
-    if (b.top < p.top || b.bottom > p.bottom) list.scrollTop += b.top - p.top - list.clientHeight / 3;
-    return;
-  }
   if (doc.study && $('stepList'))
     for (const b of $('stepList').children)
       b.classList.toggle('active', Number(b.dataset.jump) === Math.floor(frame / 24));
 }
 function panel() {
-  const p = $('panel');
-  if (testing) return controlPanel(p);
-  $('tabs').innerHTML = [
-    ['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)
-      ? '구조'
-      : doc.study
-        ? '입력'
-        : '부품',
-    '아이콘',
-    '레이어',
-    '주석',
-    '내 부품',
-  ]
-    .map((x, i) =>
-      btn(
-        'tab' + i,
-        x +
-          (i === 3 && doc.notes.some((n) => n.rev !== n.done)
-            ? ' ' + doc.notes.filter((n) => n.rev !== n.done).length
-            : ''),
-        null,
-        tab === i ? 'active' : '',
-      ),
-    )
-    .join('');
-  if (doc.study) {
-    $('tabs').children[1].hidden = true;
-    $('tabs').children[4].hidden = true;
-    if (tab === 0 || tab === 1 || tab === 4) {
-      stepPanel(p);
-      return;
-    }
+  const p = $('panelTools');
+  if (doc.study && (tab === 1 || tab === 4)) tab = 0;
+  ui({ tab });
+  if (testing || (isLesson() && tab === 0)) {
+    p.replaceChildren();
+    return;
   }
+  if (doc.study && tab === 0) return stepPanel(p);
   if (tab === 0) {
     p.innerHTML =
       '<input id="partQ" class="wide" placeholder="부품 검색" aria-label="부품 검색"><div id="items"></div>';
@@ -1997,12 +1755,6 @@ function startMark(note) {
   document.body.classList.add('placing');
   $('paper').classList.remove('pick');
   $('markPanel').hidden = false;
-  for (const b of document.querySelectorAll(
-    'header button,header select,.stagehead button:not(#fit):not(#plus):not(#minus)',
-  )) {
-    b.disabled = true;
-    b.classList.remove('active');
-  }
   paint();
   markForm();
   notify('도면에서 끌어 배치하세요. 숫자로도 위치를 바꿀 수 있습니다.');
@@ -2014,8 +1766,6 @@ function endMark() {
   document.body.classList.remove('placing');
   $('markPanel').hidden = true;
   $('markPanel').replaceChildren();
-  for (const b of document.querySelectorAll('header button,header select,.stagehead button'))
-    b.disabled = false;
   refresh();
 }
 function liveMark() {
@@ -2427,13 +2177,6 @@ function detachedMarks() {
     .join('');
 }
 $('attachPhoto').onclick = () => choosePhoto('attach');
-$('picture').onclick = () => {
-  play(false);
-  setMode('');
-  choosePhoto('new');
-};
-for (const k of ['straight', 'bezier']) $(k).onclick = () => setMode(mode === k ? '' : k);
-
 let draft;
 function annotate(x, y, target, existing) {
   play(false);
@@ -2783,14 +2526,7 @@ function finishDrag(e) {
   inspect();
 }
 $('paper').onpointerup = $('paper').onpointercancel = finishDrag;
-$('tabs').onclick = (e) => {
-  const k = e.target.closest('button')?.dataset.action;
-  if (k) {
-    tab = Number(k.at(-1));
-    panel();
-  }
-};
-$('panel').onclick = (e) => {
+$('panelTools').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const { part, symbol, action } = b.dataset;
@@ -2799,20 +2535,8 @@ $('panel').onclick = (e) => {
   if (tab === 2) editLayer(b.closest('[data-layer]')?.dataset.layer, action);
   if (tab === 3) reviewAction(action, b.closest('[data-note]')?.dataset.note);
 };
-const savedDrawing = $('savedDrawing');
-if (savedDrawing?.textContent.trim()) {
-  const drawing = JSON.parse(savedDrawing.textContent);
-  validate(drawing, icons);
-  examples['기존 도면 · ' + drawing.title] = drawing;
-}
-$('template').innerHTML =
-  opt('', '편집 중', '') +
-  Object.keys(examples)
-    .map((k) => opt(k, k))
-    .join('');
-$('template').firstElementChild.disabled = true;
-$('template').onchange = (e) => {
-  const d = examples[e.target.value];
+function chooseTemplate(name) {
+  const d = examples[name];
   if (!d) return;
   testing = d.nodes.some((n) => n.control);
   acting = null;
@@ -2844,69 +2568,36 @@ $('template').onchange = (e) => {
           : '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
         : '구조를 선택해 경로를 보거나 재생을 누르세요.',
     );
-};
-$('logo').innerHTML = glyph('route-2', 26);
-$('logo').style.cssText = 'color:#00796f;display:flex';
-document.querySelectorAll('[data-icon]').forEach((b) => {
-  if (!b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', glyph(b.dataset.icon));
-  if (b.title) b.ariaLabel = b.title;
-});
-$('undo').onclick = () => historyMove(undo, redo);
-$('redo').onclick = () => historyMove(redo, undo);
+}
 $('cancel').onclick = () => $('dialog').close();
 $('dialog').onclose = () => {
   if (mode) setMode('');
 };
-for (const id of ['connect', 'annotate']) $(id).onclick = () => setMode(mode === id ? '' : id);
-$('save').onclick = () => saveHTML(false);
-$('svg').onclick = () =>
+function exportStill() {
   download(
     tl.math ? '.plot.svg' : doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
     render(doc, icons, license, false, null, manualCell ?? frame, frame, testing ? readings : null),
     'image/svg+xml',
   );
-$('motion').onclick = () =>
+}
+function exportMotion() {
   download(
     '.motion.svg',
     render(doc, icons, license, true, null, null, null, testing ? readings : null),
     'image/svg+xml',
   );
-$('play').onclick = () => play(!playing);
-$('frame').oninput = (e) => {
-  play(false);
-  seek(Number(e.target.value));
-};
-$('prev').onclick = () => {
-  play(false);
-  seek(frame - 1);
-};
-$('next').onclick = () => {
-  play(false);
-  seek(frame + 1);
-};
-$('minus').onclick = () => {
-  zoom = Math.max(0.4, zoom - 0.2);
-  fit();
-};
-$('plus').onclick = () => {
-  zoom = Math.min(4, zoom + 0.2);
-  fit();
-};
-$('fit').onclick = () => {
-  zoom = 1;
-  fit();
-};
-$('present').onclick = () => {
+}
+function togglePresentation() {
   document.body.classList.toggle('present');
   selection = '';
   setMode('');
   zoom = 1;
   paint();
   inspect();
-};
+}
 window.onkeydown = (e) => {
   if ($('controlConfig').open) return;
-  if (e.key === 'Escape' && !$('readoutCard').hidden) {
+  if (e.key === 'Escape' && openCard) {
     e.preventDefault();
     return closeCard();
   }
@@ -2924,7 +2615,7 @@ window.onkeydown = (e) => {
   }
   if ($('dialog').open || e.target.matches('input,textarea,select')) return;
   if (e.key === 'Escape') {
-    if (document.body.classList.contains('present')) $('present').click();
+    if (document.body.classList.contains('present')) togglePresentation();
     else {
       setMode('');
       selection = '';
@@ -2944,7 +2635,8 @@ window.onkeydown = (e) => {
   if (e.key === 'Delete' && item(selection) && !e.target.closest('.note')) remove(item(selection));
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    $(e.shiftKey ? 'redo' : 'undo').click();
+    if (e.shiftKey) historyMove(redo, undo);
+    else historyMove(undo, redo);
   }
 };
 window.onbeforeunload = (e) => {
@@ -2953,7 +2645,7 @@ window.onbeforeunload = (e) => {
     e.returnValue = true;
   }
 };
-setupControls();
+
 validate(doc, icons);
 refresh();
 if (testing) {
