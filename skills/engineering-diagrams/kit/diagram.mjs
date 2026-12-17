@@ -1,3 +1,4 @@
+import { mathModel, mathExamples, drawMath } from './math.mjs';
 // Each entry has a fixed symbol, functional group and detail pattern.
 export const colors = {
   teal: '#00796f',
@@ -35,7 +36,11 @@ export const parts = {
 };
 export const layer = (id, name) => ({ id, name, show: true, lock: false });
 export function normalize(d) {
-  const layers = d.layers ?? (d.study ? [layer('diagram','구조'),layer('explain','단계 설명')] : [layer('main', '구성 요소')]),
+  const layers =
+      d.layers ??
+      (d.study
+        ? [layer('diagram', '구조'), layer('explain', '단계 설명')]
+        : [layer('main', '구성 요소')]),
     base = layers[0].id;
   const nodes = d.nodes.map((n, i) => {
     const p = Object.hasOwn(parts, n.type) ? parts[n.type] : null;
@@ -102,7 +107,50 @@ export function trace(study) {
     return tokens.map(Number);
   };
   const fmt = (x) => (x < 0 ? `(${x})` : String(x));
-  if (kind === 'sort') {
+  if (kind === 'heap') {
+    const incoming = nums(input, 99),
+      a = [];
+    check(incoming.length > 0 && incoming.length <= 15, '정수 1~15개를 입력하세요.');
+    for (const v of incoming) {
+      let i = a.length;
+      a.push(v);
+      events.push({
+        before: a.slice(),
+        i,
+        parent: -1,
+        label: '삽입 ' + v,
+        message: '배열 끝에 ' + v + ' 추가',
+      });
+      while (i > 0) {
+        const parent = Math.floor((i - 1) / 2),
+          swap = a[i] > a[parent];
+        events.push({
+          before: a.slice(),
+          i,
+          parent,
+          swap,
+          label: swap ? '교환' : '유지',
+          message:
+            '자식 ' +
+            a[i] +
+            (swap ? ' > ' : ' ≤ ') +
+            '부모 ' +
+            a[parent] +
+            (swap ? '   ·   위로 이동' : '   ·   현재 위치 유지'),
+        });
+        if (!swap) break;
+        [a[i], a[parent]] = [a[parent], a[i]];
+        i = parent;
+      }
+    }
+    events.push({
+      before: a.slice(),
+      i: -1,
+      parent: -1,
+      label: '완료',
+      message: '최대 힙 완성   ·   루트의 최댓값은 ' + a[0] + '입니다.',
+    });
+  } else if (kind === 'sort') {
     const a = nums(input, 99);
     check(a.length >= 2 && a.length <= 8, '숫자 2~8개를 입력하세요.');
     for (let end = a.length - 1; end > 0; end--) {
@@ -327,7 +375,38 @@ function eventDrawing(kind, e, index, count, animated, local) {
     middle(x, y + 9, v, 27, c === soft ? ink : '#fff', 700, w - 12);
   let graphic = '',
     explain = '';
-  if (kind === 'sort') {
+  if (kind === 'heap') {
+    const pt = (j) => {
+      const h = Math.floor(Math.log2(j + 1)),
+        n = 2 ** h;
+      return [60 + ((j + 1 - n + 0.5) * 920) / n, 143 + 65 * h];
+    };
+    const ax = (j) => 520 + (j - (e.before.length - 1) / 2) * 59;
+    for (let j = 1; j < e.before.length; j++)
+      graphic += line(
+        'M' + pt(j).join(' ') + 'L' + pt(Math.floor((j - 1) / 2)).join(' '),
+        j === e.i ? orange : '#a6bccb',
+        2,
+      );
+    e.before.forEach((v, j) => {
+      const [x, y] = pt(j),
+        c = j === e.i ? orange : j === e.parent ? blue : teal,
+        target = e.swap ? (j === e.i ? e.parent : j === e.parent ? e.i : j) : j,
+        [xx, yy] = pt(target);
+      const circle =
+        `<circle cx="${x}" cy="${y}" r="23" fill="${c}"/>` + middle(x, y + 6, v, 18, 'white', 670);
+      const cell = rect(ax(j) - 26, 402, 52, 43, c, 6) + middle(ax(j), 430, v, 18, 'white');
+      graphic +=
+        middle(ax(j), 393, j, 14, muted) +
+        (target === j
+          ? circle + cell
+          : move(circle, xx - x, yy - y, j === e.i ? -37 : 37) +
+            move(cell, ax(target) - ax(j), 0, j === e.i ? -27 : 27));
+    });
+    explain =
+      middle(520, 507, e.message, 22) +
+      middle(520, 542, '배열 인덱스 i > 0의 부모 위치는 ⌊(i − 1) / 2⌋입니다.', 17, muted);
+  } else if (kind === 'sort') {
     const n = e.before.length,
       gap = Math.min(136, 860 / n),
       x = (i) => 520 + (i - (n - 1) / 2) * gap;
@@ -485,7 +564,7 @@ function eventDrawing(kind, e, index, count, animated, local) {
   }
   return { graphic, explain };
 }
-function stageVisibility(i, n) {
+function stageVisibility(i, n, duration = 2 * n) {
   const times = [0],
     values = [i ? 0 : 1];
   if (i) {
@@ -498,7 +577,7 @@ function stageVisibility(i, n) {
   }
   times.push(1);
   values.push(values.at(-1));
-  return `<animate attributeName="opacity" values="${values.join(';')}" keyTimes="${times.join(';')}" dur="${2 * n}s" calcMode="discrete" repeatCount="indefinite"/>`;
+  return `<animate attributeName="opacity" values="${values.join(';')}" keyTimes="${times.join(';')}" dur="${duration}s" calcMode="discrete" repeatCount="indefinite"/>`;
 }
 function studyLayers(d, tl, animated, frame) {
   const count = tl.events.length,
@@ -631,11 +710,19 @@ export const examples = {
     'queue',
     '3, 5, 8, -, 2, -',
   ),
+  '최대 힙': lesson(
+    '최대 힙 · 삽입',
+    '배열과 이진 트리는 같은 자료를 나타냅니다. 새 값이 부모보다 크면 두 위치를 바꿉니다.',
+    'heap',
+    '6, 4, 9, 2, 7, 3, 8',
+  ),
+  ...mathExamples,
   '빈 도면': normalize({ nodes: [] }),
 };
 export function validate(d, icons) {
   if (d.study) {
-    trace(d.study);
+    if (d.study.kind === 'math') mathModel(d.study);
+    else trace(d.study);
     if (d.nodes.length || d.edges.length) throw Error('단계 도면과 자유 배치 도면은 따로 작성하세요.');
   }
   const ids = new Set(),
@@ -1303,6 +1390,10 @@ function route(a, b, nodes) {
   };
 }
 export function timeline(d) {
+  if (d.study?.kind === 'math') {
+    const math = mathModel(d.study);
+    return { math, nodes: [], map: new Map(), edges: [], steps: [], stride: 12, frames: math.frames };
+  }
   if (d.study) {
     const events = trace(d.study);
     return {
@@ -1396,7 +1487,9 @@ export function render(d, icons, license, isAnimated = false, view = null, frame
   const [X, Y, W, H] = view ?? [left, top, right - left, bottom - top];
   let fx = '',
     body = '';
-  if (d.study) body = studyLayers(d, tl, isAnimated, frame);
+  if (tl.math)
+    body = drawMath(d, tl.math, isAnimated, frame, { text, rect, line, middle, stageVisibility, round });
+  else if (d.study) body = studyLayers(d, tl, isAnimated, frame);
   for (const l of d.study ? [] : d.layers) {
     if (!l.show) continue;
     body += `<g id="layer-${l.id}" data-name="${esc(l.name)}"><title>${esc(l.name)}</title>`;

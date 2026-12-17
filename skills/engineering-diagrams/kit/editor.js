@@ -94,13 +94,28 @@ function play(v) {
   $('play').ariaLabel = playing ? '일시 정지' : '재생';
   $('play').disabled = tl.frames < 2;
 }
+let manualCell = null;
 function seek(i) {
+  if (manualCell) {
+    manualCell = null;
+    svg.querySelector('[data-probe]')?.remove();
+    svg.querySelector('#layer-explain')?.removeAttribute('visibility');
+    if ($('mathReadout'))
+      $('mathReadout').textContent = '그래프의 위치를 선택하거나 아래 시간을 조절하세요.';
+  }
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
   $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
   const step = tl.steps[Math.floor(frame / 24)],
     f = frame % 24;
+  if (tl.math) {
+    $('phase').textContent =
+      tl.math.mode === 'unit'
+        ? 'θ = ' + round((frame * 360) / (tl.frames - 1)) + '°'
+        : '표본 ' + (frame + 1) + ' / ' + tl.frames;
+    return;
+  }
   flagStep();
   if (tl.events) {
     $('phase').textContent = (step || 1) + '단계 · ' + tl.events[Math.floor(frame / 24)].label;
@@ -173,9 +188,11 @@ function paint(view) {
     fit();
   }
   $('connect').disabled = !!doc.study;
-  $('summary').textContent = doc.study
-    ? tl.events.length + '단계 · 12 fps · 120 BPM'
-    : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
+  $('summary').textContent = tl.math
+    ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
+    : doc.study
+      ? tl.events.length + '단계 · 12 fps · 120 BPM'
+      : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
   $('template').value = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
 }
 function setMode(v) {
@@ -221,6 +238,24 @@ function inspect() {
   p.onclick = null;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
+  if (tl.math) {
+    p.innerHTML =
+      '<button id="mathStart">처음</button><button id="mathMid">중간</button><button id="mathEnd">끝</button><span id="mathReadout" class="dim grow"></span>';
+    $('mathReadout').textContent =
+      tl.math.mode === 'heat' || tl.math.mode === 'table'
+        ? '셀을 선택하면 좌표와 값을 읽을 수 있습니다.'
+        : '아래 시간을 조절해 좌표와 값을 확인하세요.';
+    for (const [id, k] of [
+      ['mathStart', 0],
+      ['mathMid', 0.5],
+      ['mathEnd', 1],
+    ])
+      $(id).onclick = () => {
+        play(false);
+        seek(Math.round((tl.frames - 1) * k));
+      };
+    return;
+  }
   if (!n && doc.study) {
     p.innerHTML =
       '<button id="backStep">이전 단계</button><button id="aheadStep">다음 단계</button><button id="lastStep">마지막 단계</button><span class="dim">SVG는 현재 단계, 모션 SVG는 전체 과정을 저장합니다.</span>';
@@ -500,18 +535,125 @@ if ($('personal').textContent.trim()) {
   tab = 4;
   storageStatus = '개인용 HTML에서 불러왔습니다.';
 }
+function mathPanel(p) {
+  const s = doc.study,
+    m = tl.math,
+    { mode, curve } = m,
+    unit = mode === 'unit',
+    table = mode === 'table';
+  const fieldNames = {
+    plot: 'y = f(x) · 한 줄에 하나씩 최대 4개',
+    field: 'u(x,y)와 v(x,y) · 한 줄에 하나씩',
+    heat: 'z = f(x, y)',
+    polar: 'r(t) · 라디안',
+    param: 'x(t)와 y(t) · 한 줄에 하나씩',
+    table: '숫자 행렬 · 공백 또는 쉼표로 구분',
+  };
+  const range = (a, b, txt) =>
+    `<div><div class="dim">${txt}</div><div class="row"><input class="grow" id="math-${a}" aria-label="${txt} 최솟값" value="${esc(s[a] ?? m[a])}"><span>~</span><input class="grow" id="math-${b}" aria-label="${txt} 최댓값" value="${esc(s[b] ?? m[b])}"></div></div>`;
+  const demos = {
+    unit: ['단위원을 기준으로 한 바퀴를 돌며 두 좌표를 읽습니다.'],
+    plot: ['sin(x)\ncos(x)', 'sin(x) + sin(3*x)/3', 'exp(-x^2)', 'abs(sin(x))', 'x^2/10 - 1'],
+    tangent: ['sin(x)', 'x^3/3-x'],
+    integral: ['sin(x)', 'cos(x)', 'exp(-x^2)'],
+    heat: ['sin(x)*cos(y)', 'exp(-x^2-y^2)', 'cos(x^2+y^2)'],
+    polar: ['cos(5*t)', 'sin(2*t)', '.5+.5*cos(t)'],
+    param: ['sin(3*t+pi/2)\nsin(2*t)', 'cos(t)\nsin(t)'],
+    field: ['-y\nx', 'x\n-y', '-x\n-y'],
+  };
+  p.innerHTML = `<div class="stack"><strong>${esc(doc.title)}</strong>${unit ? '<p class="dim">각도 θ는 라디안 단위입니다. 원 위 점의 세로 위치가 sin θ, 가로 위치가 cos θ입니다.</p>' : `<label for="mathInput" class="dim">${fieldNames[mode] ?? 'y = f(x)'}</label><textarea spellcheck="false" id="mathInput" rows="${table ? 7 : 3}">${esc(s.input)}</textarea>${table ? '' : range('lo', 'hi', curve ? 't 범위' : 'x 범위') + range('bottom', 'top', curve ? '두 축 공통 범위' : 'y 범위')}<button class="primary" id="mathApply">그래프 그리기</button>`}
+ ${unit ? '<button id="openPlot">자유 함수 그래프로 전환</button>' : ''}
+ ${table ? '<small>최대 32행 × 32열입니다. 셀을 클릭하면 값을 확인할 수 있습니다.</small>' : unit ? '<h3>각도 선택</h3>' : '<h3>수식 예시</h3>'}
+ ${unit ? ['0', 'π / 2', 'π', '3π / 2', '2π'].map((x, i) => `<button data-angle="${i * 24}">${x}</button>`).join('') : (demos[mode] ?? []).map((x) => `<button class="expr" data-expr="${esc(x)}">${esc(x.replaceAll('\n', ' ; '))}</button>`).join('')}
+ ${!table && !unit ? '<details open><summary>입력할 수 있는 수식</summary>+, -, *, /, ^, %, ( ), pi, e\n삼각함수는 라디안입니다.\nsin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, abs, sqrt, cbrt, exp, ln, log, log2, log10, min, max, floor, ceil, round, sign, pow, hypot\nlog는 자연로그입니다.</details>' : ''}</div>`;
+  if (unit) {
+    $('openPlot').onclick = () => {
+      $('template').value = '함수 그래프';
+      $('template').dispatchEvent(new Event('change'));
+    };
+    for (const b of p.querySelectorAll('[data-angle]'))
+      b.onclick = () => {
+        play(false);
+        seek(+b.dataset.angle);
+      };
+    return;
+  }
+  $('mathApply').onclick = () => {
+    const next = { ...s, input: $('mathInput').value };
+    for (const k of ['lo', 'hi', 'bottom', 'top'])
+      if ($('math-' + k)) next[k] = $('math-' + k).value.trim();
+    if (
+      commit(
+        () => {
+          doc.study = next;
+        },
+        '입력한 수식과 범위를 적용했습니다.',
+        true,
+      )
+    ) {
+      play(false);
+      seek(Math.round((tl.frames - 1) * 0.375));
+    }
+  };
+  for (const b of p.querySelectorAll('[data-expr]'))
+    b.onclick = () => {
+      $('mathInput').value = b.dataset.expr;
+      $('mathApply').click();
+    };
+}
+function probeMath(p) {
+  const m = tl.math;
+  if (!m) return;
+  const { mode, lo, hi, bottom, top, curve } = m;
+  if (mode === 'table' || mode === 'heat') {
+    const u = (p.x - 106) / 675,
+      v = (p.y - 167) / 343;
+    if (u < 0 || u >= 1 || v < 0 || v >= 1) return;
+    const rows = m.cells?.length ?? 40,
+      cols = m.cells?.[0].length ?? 76,
+      r = Math.floor(v * rows),
+      c = Math.floor(u * cols);
+    const x = lo + ((hi - lo) * (c + 0.5)) / cols,
+      y = top - ((top - bottom) * (r + 0.5)) / rows;
+    const readout = m.cells
+      ? `${r + 1}행 ${c + 1}열   ·   ${numberLabel(m.cells[r][c])}`
+      : `x = ${numberLabel(x)}   y = ${numberLabel(y)}   z = ${numberLabel(m.funcs[0](x, y))}`;
+    play(false);
+    svg.querySelector('[data-probe]')?.remove();
+    svg.insertAdjacentHTML(
+      'beforeend',
+      `<g data-probe="true" pointer-events="none">${rect(106 + (675 * c) / cols, 167 + (343 * r) / rows, 675 / cols, 343 / rows, 'none', 1, 'stroke="#14283b" stroke-width="4"')}${rect(106 + (675 * c) / cols, 167 + (343 * r) / rows, 675 / cols, 343 / rows, 'none', 1, 'stroke="white" stroke-width="2"')}${rect(12, 544, 1016, 52, 'white')}${middle(520, 576, readout, 20)}</g>`,
+    );
+    $('mathReadout').textContent = readout;
+    manualCell = [r, c];
+    svg.querySelector('#layer-explain')?.setAttribute('visibility', 'hidden');
+    return;
+  }
+  if (curve || mode === 'field') return;
+  const a = mode === 'unit' ? 380 : 92,
+    w = mode === 'unit' ? 590 : 877;
+  if (p.x >= a && p.x <= a + w) {
+    play(false);
+    seek(Math.round(((tl.frames - 1) * (p.x - a)) / w));
+  }
+}
+
 function stepPanel(p) {
+  if (tl.math) return mathPanel(p);
   const { kind, input, right } = doc.study,
     mat = kind === 'matrix',
     seq = kind === 'sequence',
     sort = kind === 'sort';
-  const hint = mat
-    ? '한 줄에 한 행씩 입력하세요. 최대 4×4, 정수 −99~99입니다.'
-    : seq
-      ? '참여자 순서대로 1부터 번호를 붙입니다. 한 줄에 메시지 하나를 적으세요.'
-      : sort
-        ? '정수 2~8개를 쉼표로 구분하세요.'
-        : '숫자를 넣고, 꺼낼 자리에는 - 를 적으세요.';
+  const hint =
+    kind === 'heap'
+      ? '삽입 순서대로 정수 1~15개를 적으세요.'
+      : mat
+        ? '한 줄에 한 행씩 입력하세요. 최대 4×4, 정수 −99~99입니다.'
+        : seq
+          ? '참여자 순서대로 1부터 번호를 붙입니다. 한 줄에 메시지 하나를 적으세요.'
+          : sort
+            ? '정수 2~8개를 쉼표로 구분하세요.'
+            : '숫자를 넣고, 꺼낼 자리에는 - 를 적으세요.';
   const field = (id, name, value, rows) =>
     '<label for="' +
     id +
@@ -967,6 +1109,7 @@ $('paper').onpointerdown = (e) => {
     p = point(e);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (tl.math) return probeMath(p);
   if (doc.study) return;
   if (mode === 'connect') {
     if (!n || n.from || n.bits) return notify('일반 블록을 선택하세요.', true);
@@ -1090,8 +1233,8 @@ for (const id of ['connect', 'annotate']) $(id).onclick = () => setMode(mode ===
 $('save').onclick = () => saveHTML(false);
 $('svg').onclick = () =>
   download(
-    doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
-    render(doc, icons, license, false, null, frame),
+    tl.math ? '.plot.svg' : doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
+    render(doc, icons, license, false, null, manualCell ?? frame),
     'image/svg+xml',
   );
 $('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');

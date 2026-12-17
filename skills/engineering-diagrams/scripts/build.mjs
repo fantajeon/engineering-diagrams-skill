@@ -37,7 +37,13 @@ const project = normalize(
 );
 validate(project, icons);
 const html = read('editor.html')
-  .replace('/* KIT */', () => read('diagram.mjs'))
+  .replace(
+    '/* KIT */',
+    () =>
+      read('math.mjs') +
+      '\n' +
+      read('diagram.mjs').replace(/^import .*?from ['"]\.\/math\.mjs['"];?\s*/, ''),
+  )
   .replace('/* EDITOR */', () => read('editor.js'))
   .replace('LIBRARY_DATA', () => lib.replaceAll('<', '\\u003c'))
   .replace('PROJECT_DATA', () => JSON.stringify(project).replaceAll('<', '\\u003c'));

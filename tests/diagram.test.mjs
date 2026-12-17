@@ -167,3 +167,45 @@ test('static matrix SVG contains only the selected step, animation contains all'
   assert.doesNotMatch(v, /data-stage="2"|<animate/);
   assert.match(render(d, icons, license, true), /data-stage="12"/);
 });
+import {
+  formula,
+  mathModel,
+  mathExamples,
+  tangentAt,
+  integralTo,
+} from '../skills/engineering-diagrams/kit/math.mjs';
+test('math parser has precedence, implicit multiplication, constants and unary minus', () => {
+  assert.equal(formula('2x^2-3x+4')(3), 13);
+  assert.equal(formula('-2^2')(), -4);
+  assert.equal(formula('2^3^2')(), 512);
+  assert.equal(formula('sin(π/2)')(), 1);
+  assert.equal(formula('cos(0)')(), 1);
+  assert.equal(formula('2^-2')(), 0.25);
+  assert.equal(formula('sqrt(3^2+4^2)')(), 5);
+  assert.ok(Number.isNaN(formula('tan(pi/2)')()));
+  for (const expr of ['globalThis.alert(1)', '1;2', 'sin(', 'constructor(0)', 'sin(x,y)', 'x[0]'])
+    assert.throws(() => formula(expr));
+});
+test('sine integral, tangent slope, cusp and heatmap shape', () => {
+  assert.ok(Math.abs(integralTo(Math.sin, 0, Math.PI) - 2) < 1e-5);
+  assert.ok(Math.abs(tangentAt(Math.sin, 0, 2 * Math.PI) - 1) < 1e-7);
+  assert.equal(tangentAt(Math.abs, 0, 4), null);
+  assert.throws(() => mathModel({ mode: 'table', input: '1 2;3' }));
+  assert.throws(() => mathModel({ mode: 'plot', input: 'x', lo: '1', hi: '0' }));
+  assert.equal(mathModel(mathExamples['행렬 히트맵'].study).cells[2][3], 15);
+});
+test('computed samples use the 12 fps timebase and export a selected heatmap cell', () => {
+  const d = mathExamples['단위원 · sin / cos'];
+  const svg = render(d, icons, license, true);
+  assert.match(svg, /dur="8\.083333/);
+  assert.match(render(d, icons, license, false, null, 12), /sin = 0.7071\s+cos = 0.7071/);
+  assert.match(
+    render(mathExamples['행렬 히트맵'], icons, license, false, null, [2, 3]),
+    /3행\s+4열\s+값 = 15/,
+  );
+});
+test('heap array and tree agree after repeated insertion', () => {
+  const a = trace({ kind: 'heap', input: '4 7 -6 9 2 14 14' }).at(-1).before;
+  assert.equal(a[0], 14);
+  for (let j = 1; j < a.length; j++) assert.ok(a[Math.floor((j - 1) / 2)] >= a[j]);
+});
