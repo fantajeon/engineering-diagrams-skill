@@ -321,6 +321,8 @@ function seek(i) {
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
+  if (doc.study?.kind === 'board3d' && $('boardMessage'))
+    $('boardMessage').textContent = boardViews[Math.floor(frame / 24)].message;
   syncSpans();
   $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
   const step = tl.steps[Math.floor(frame / 24)],
@@ -402,6 +404,12 @@ function paint(view) {
     play(playing);
     fit();
   }
+  $('paper').style.cursor =
+    doc.study?.kind === 'board3d' && !mode && !markup && !boardLocked()
+      ? boardDrag
+        ? 'grabbing'
+        : 'grab'
+      : '';
   $('connect').disabled = !!doc.study;
   $('summary').textContent = tl.math
     ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
@@ -472,6 +480,18 @@ function inspect() {
         play(false);
         seek(Math.round((tl.frames - 1) * k));
       };
+    return;
+  }
+  if (doc.study?.kind === 'board3d') {
+    p.innerHTML =
+      '<button id="boardHome">전체 보기</button><span class="dim grow" id="boardMessage"></span>';
+    $('boardHome').onclick = () => {
+      play(false);
+      seek(0);
+      zoom = 1;
+      fit();
+    };
+    $('boardMessage').textContent = boardViews[Math.floor(frame / 24)].message;
     return;
   }
   if (!n && doc.study) {
@@ -861,7 +881,112 @@ function showServerPart(i) {
   seek(i * 24 + 11);
   notify(tl.events[i].message);
 }
+let boardDrag = null;
+function boardLocked() {
+  return !!(doc.notes.length || doc.artwork?.length);
+}
+function showBoardControls() {
+  const v = boardSettings(doc.study);
+  for (const k of Object.keys(boardLimits)) {
+    const input = $('board-' + k);
+    if (!input) continue;
+    input.value = v[k];
+    if (k !== 'row') $('value-' + k).textContent = v[k] + (k === 'spread' ? '%' : '°');
+  }
+}
+function previewBoard(change) {
+  Object.assign(doc.study, change);
+  showBoardControls();
+  paint([0, 0, 1440, 820]);
+}
+function saveBoard(before) {
+  const next = doc.study;
+  doc.study = before;
+  if (JSON.stringify(next) === JSON.stringify(before)) return;
+  commit(() => {
+    doc.study = next;
+  }, '기판 보기를 변경했습니다. 실행 취소로 돌아갈 수 있습니다.');
+}
+function boardPanel(p) {
+  const locked = boardLocked();
+  const sliders = [
+    ['yaw', '좌우 회전'],
+    ['elevation', '내려다보는 각도'],
+    ['spread', '분해 간격'],
+  ];
+  p.innerHTML =
+    '<h3>입체 기판</h3><div class="row" style="gap:4px">' +
+    ['기본', '평면도', '분해도']
+      .map(
+        (a, i) =>
+          `<button class="grow" style="padding:6px 2px" data-preset-view="${i}" ${locked ? 'disabled' : ''}>${a}</button>`,
+      )
+      .join('') +
+    '</div>' +
+    sliders
+      .map(
+        ([k, title]) =>
+          `<label style="display:block;margin-top:14px"><span class="row"><span class="grow">${title}</span><output id="value-${k}" class="num"></output></span><input ${locked ? 'disabled' : ''} type="range" min="${boardLimits[k][0]}" max="${boardLimits[k][1]}" aria-label="${title}" id="board-${k}" style="margin:6px 0 0"></label>`,
+      )
+      .join('') +
+    `<p class="dim">${locked ? '주석 위치를 보존하려고 시점을 고정했습니다.' : '기판을 끌어 시점을 바꿀 수 있습니다. 주석을 달면 시점이 고정됩니다.'}</p><label class="row">행 번호<input class="grow" aria-label="행 번호" type="number" id="board-row" min="0" max="999999" step="1"></label><h3>경로 선택</h3><div class="stack" id="stepList">` +
+    boardViews
+      .map(
+        (e, i) =>
+          `<button data-jump="${i}" style="justify-content:flex-start">${glyph(['cpu', 'arrows-exchange', 'layout-grid', 'stack-3'][i], 20)}${e.label}</button>`,
+      )
+      .join('') +
+    '</div><p class="dim">첨부 그림을 바탕으로 그린 설명용 모식도입니다. 부품 크기, 적층 수, 신호 경로는 실제 제품의 설계 사양이 아닙니다.</p>';
+  showBoardControls();
+  flagStep();
+  const presets = [
+    { yaw: 16, elevation: 53, spread: 0 },
+    { yaw: 0, elevation: 90, spread: 0 },
+    { yaw: -12, elevation: 43, spread: 88 },
+  ];
+  for (const b of p.querySelectorAll('[data-preset-view]'))
+    b.onclick = () => {
+      play(false);
+      commit(
+        () => Object.assign(doc.study, presets[+b.dataset.presetView]),
+        b.textContent + ' 보기로 변경했습니다.',
+        true,
+      );
+    };
+  for (const [k] of sliders) {
+    const el = $('board-' + k);
+    let before;
+    el.oninput = () => {
+      play(false);
+      before ??= { ...doc.study };
+      previewBoard({ [k]: +el.value });
+    };
+    el.onchange = () => {
+      if (before) saveBoard(before);
+      before = null;
+    };
+  }
+  $('board-row').onchange = (e) => {
+    const v = e.target.valueAsNumber;
+    if (!Number.isInteger(v) || v < 0 || v > 999999) {
+      showBoardControls();
+      return notify('행 번호는 0~999999 사이의 정수입니다.', true);
+    }
+    commit(() => {
+      doc.study.row = v;
+    }, '행 번호를 바꿨습니다.');
+  };
+  $('stepList').onclick = (e) => {
+    const b = e.target.closest('[data-jump]');
+    if (!b) return;
+    play(false);
+    seek(+b.dataset.jump * 24 + 11);
+    notify(boardViews[+b.dataset.jump].message);
+  };
+}
+
 function stepPanel(p) {
+  if (doc.study.kind === 'board3d') return boardPanel(p);
   if (doc.study.kind === 'server') {
     p.innerHTML =
       '<h3>서버 내부 탐색</h3><div class="stack" id="stepList">' +
@@ -1014,7 +1139,7 @@ function flagStep() {
 function panel() {
   const p = $('panel');
   $('tabs').innerHTML = [
-    ['rngd', 'server'].includes(doc.study?.kind) ? '구조' : doc.study ? '입력' : '부품',
+    ['rngd', 'server', 'board3d'].includes(doc.study?.kind) ? '구조' : doc.study ? '입력' : '부품',
     '아이콘',
     '레이어',
     '주석',
@@ -1930,6 +2055,14 @@ $('paper').onpointerdown = (e) => {
   if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (doc.study?.kind === 'board3d') {
+    if (boardLocked()) return notify('주석의 위치를 유지하려고 시점을 고정했습니다.');
+    play(false);
+    boardDrag = { x: e.clientX, y: e.clientY, study: { ...doc.study } };
+    $('paper').setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return;
+  }
   if (doc.study?.kind === 'server') {
     const target = e.target.closest('[data-view]');
     if (target) showServerPart(Number(target.dataset.view));
@@ -1982,6 +2115,13 @@ $('paper').onpointerdown = (e) => {
   }
 };
 $('paper').onpointermove = (e) => {
+  if (boardDrag) {
+    const { x, y, study } = boardDrag;
+    const yaw = clamp(study.yaw + Math.round((e.clientX - x) * 0.14), -32, 32),
+      elevation = clamp(study.elevation + Math.round((y - e.clientY) * 0.2), 32, 90);
+    if (yaw !== doc.study.yaw || elevation !== doc.study.elevation) previewBoard({ yaw, elevation });
+    return;
+  }
   if (gesture) return markMove(e);
   if (!drag) return;
   const p = point(e),
@@ -1992,6 +2132,13 @@ $('paper').onpointermove = (e) => {
   paint(view);
 };
 function finishDrag(e) {
+  if (boardDrag) {
+    const { study } = boardDrag;
+    boardDrag = null;
+    if (e.type === 'pointercancel') previewBoard(study);
+    else saveBoard(study);
+    return;
+  }
   if (gesture) return markFinish(e);
   if (!drag) return;
   const { before, n, x, y } = drag;
@@ -2059,10 +2206,15 @@ $('template').onchange = (e) => {
     true,
   );
   play(
-    !['rngd', 'server'].includes(d.study?.kind) &&
+    !['rngd', 'server', 'board3d'].includes(d.study?.kind) &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
-  if (['rngd', 'server'].includes(d.study?.kind)) notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
+  if (['rngd', 'server', 'board3d'].includes(d.study?.kind))
+    notify(
+      doc.study?.kind === 'board3d'
+        ? '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
+        : '구조를 선택해 경로를 보거나 재생을 누르세요.',
+    );
 };
 $('logo').innerHTML = glyph('route-2', 26);
 $('logo').style.cssText = 'color:#00796f;display:flex';
@@ -2159,9 +2311,13 @@ window.onbeforeunload = (e) => {
 };
 validate(doc, icons);
 refresh();
-if (['rngd', 'server'].includes(doc.study?.kind)) {
+if (['rngd', 'server', 'board3d'].includes(doc.study?.kind)) {
   play(false);
-  notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
+  notify(
+    doc.study?.kind === 'board3d'
+      ? '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
+      : '구조를 선택해 경로를 보거나 재생을 누르세요.',
+  );
 } else if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
 $('project').sheetResize?.disconnect();
 $('project').sheetResize = new ResizeObserver(fit);

@@ -460,3 +460,34 @@ test('server symbols can be placed individually in a diagram and exported withou
   assert.match(v, /translate\(986 226\)/);
   assert.doesNotMatch(v, /<image|NaN|undefined|<script/);
 });
+test('projected chip has eight PEs, two stacks and a single example row at every legal view', () => {
+  const d = structuredClone(examples['입체 기판 · HOST와 RNGD']);
+  assert.equal(timeline(d).frames, 96);
+  for (const [yaw, elevation, spread] of [
+    [16, 53, 0],
+    [0, 90, 0],
+    [-12, 43, 88],
+    [-32, 32, 100],
+    [32, 90, 100],
+  ]) {
+    Object.assign(d.study, { yaw, elevation, spread, row: 999999 });
+    validate(d, icons);
+    const svg = render(d, icons, license);
+    assert.equal(svg.match(/data-processor=/g).length, 8);
+    assert.equal(svg.match(/data-stack=/g).length, 2);
+    assert.match(svg, />ROW 999999</);
+    assert.doesNotMatch(svg, /NaN|Infinity|undefined|<animate|<image/);
+  }
+  const motion = render(d, icons, license, true);
+  assert.match(motion, /dur="8s"/);
+  assert.match(motion, /attributeName="transform" type="translate"/);
+});
+test('board view rejects invalid geometry and hides the selected hardware layer', () => {
+  const d = structuredClone(examples['입체 기판 · HOST와 RNGD']);
+  for (const [k, v] of Object.entries({ yaw: 42, elevation: 0, spread: -1, row: '<script>' }))
+    assert.throws(() => validate({ ...d, study: { ...d.study, [k]: v } }, icons), /기판 설정/);
+  d.layers.find((l) => l.id === 'memory').show = false;
+  const svg = render(d, icons, license, true);
+  assert.doesNotMatch(svg, /data-stack=|KV CACHE/);
+  assert.match(svg, /data-processor="7"/);
+});

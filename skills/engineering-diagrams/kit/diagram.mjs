@@ -504,7 +504,324 @@ function example(title, subtitle, items, links) {
     })),
   });
 }
+const boardViews = [
+  { label: '호스트와 행 목록', message: 'HOST에서 선택한 행 번호를 쓰는 예시입니다.' },
+  { label: 'PCIe 전송', message: '파란 점은 행 목록을 가속기로 보내는 경로를 보여 줍니다.' },
+  { label: '연산 클러스터', message: '위아래 클러스터에 PE 네 개씩을 배치한 개념도입니다.' },
+  {
+    label: 'HBM 스택',
+    message: '두 HBM을 KV 캐시로 사용하는 예시입니다. 실제 배선과 처리 순서를 뜻하지 않습니다.',
+  },
+];
+const boardDefaults = { yaw: 16, elevation: 53, spread: 0, row: 67912 };
+const boardLimits = { yaw: [-32, 32], elevation: [32, 90], spread: [0, 100], row: [0, 999999] };
+function boardSettings(study) {
+  const values = { ...boardDefaults, ...study };
+  for (const [k, [lo, hi]] of Object.entries(boardLimits))
+    if (!Number.isInteger(values[k]) || values[k] < lo || values[k] > hi)
+      throw Error(`기판 설정 ${k}: ${lo}~${hi} 사이의 정수를 입력하세요.`);
+  return values;
+}
+function drawBoard(d, tl, animated, frame) {
+  const { yaw, elevation, spread, row } = boardSettings(d.study),
+    rad = Math.PI / 180;
+  const ax = Math.cos(yaw * rad),
+    bx = -Math.sin(yaw * rad),
+    ay = -bx * Math.sin(elevation * rad),
+    by = ax * Math.sin(elevation * rad),
+    lift = Math.cos(elevation * rad);
+  const W = 1240,
+    H = 508,
+    extra = spread * 0.88,
+    top = 74 + extra + spread * 0.36;
+  const scale = Math.min(
+    1366 / (W * ax + H * Math.abs(bx)),
+    744 / (W * Math.abs(ay) + H * by + top * lift),
+  );
+  const dx = 720 - (scale * (W * ax + H * bx)) / 2,
+    dy = 402 - (scale * (W * ay + H * by - top * lift)) / 2;
+  const project = (x, y, z) => [
+    round(dx + scale * (ax * x + bx * y)),
+    round(dy + scale * (ay * x + by * y - lift * z)),
+  ];
+  const plane = (z, body, x = 0, y = 0) =>
+    `<g transform="matrix(${[ax, ay, bx, by].map((v) => (v * scale).toFixed(6)).join(' ')} ${project(x, y, z).join(' ')})">${body}</g>`;
+  const light = '#a0b3c2',
+    ice = '#99d2ff',
+    blue = '#6fbaff',
+    white = '#e1e7ee',
+    slate = '#242b34';
+  const visible = (id) => d.layers.some((l) => l.id === id && l.show);
+  const circuit = (pts, color, width, more = '') =>
+    line('M' + pts.map((p) => project(...p).join(' ')).join('L'), color, width, more);
+  const monoText = (x, y, s, size, c = white) =>
+    `<text x="${x}" y="${y}" text-anchor="middle" fill="${c}" font-family="Menlo,Consolas,monospace" font-size="${size}" font-weight="750" letter-spacing="1">${esc(s)}</text>`;
+  const plate = (x, y, w, h, fill, r, c, sw = 1.6) =>
+    rect(x, y, w, h, fill, r, `stroke="${c}" stroke-width="${sw}"`);
+  function slab(x, y, w, h, z, t, fill, r = 7, edge = light) {
+    const bottom = z - t,
+      side = bx < 0 ? x + w : x,
+      near = y + h;
+    const face = (pts, c) =>
+      `<polygon points="${pts.map((p) => project(...p).join(',')).join(' ')}" fill="${c}"/>`;
+    const base = plane(bottom, plate(x, y, w, h, '#11171f', r, '#73899c', 1.3));
+    const front = face(
+      [
+        [x + r, near, z],
+        [x + w - r, near, z],
+        [x + w - r, near, bottom],
+        [x + r, near, bottom],
+      ],
+      '#121922',
+    );
+    const end = face(
+      [
+        [side, y + r, z],
+        [side, near - r, z],
+        [side, near - r, bottom],
+        [side, y + r, bottom],
+      ],
+      '#2e3e4d',
+    );
+    const bevel = repeat(Math.max(0, Math.ceil((t * lift) / 3) - 1), (i) =>
+      plane(bottom + (3 * (i + 1)) / lift, rect(x, y, w, h, '#1b242f', r)),
+    );
+    return base + bevel + front + end + plane(z, plate(x, y, w, h, fill, r, edge));
+  }
+  const screw = (x, y) =>
+    circleAt(x, y, 9, '#111823') +
+    circleAt(x, y, 7.3, '#99acbd') +
+    circleAt(x, y, 5.4, '#435464') +
+    line(`M${x - 4} ${y}h8`, '#c0d0db', 1.8);
+  const bolts = (x, y, w, h) => repeat(4, (i) => screw(x + (i % 2 ? w : 0), y + (i > 1 ? h : 0)));
+  const slot = (x, y, n = 8) =>
+    repeat(n, (i) => plate(x, y + i * 19, 16, 15, '#405162', 1, '#74889b', 0.9));
+  let out = `<defs><linearGradient id="pcb-metal" x2="0.2" y2="1"><stop stop-color="#465361"/><stop offset="1" stop-color="#2d3946"/></linearGradient><linearGradient id="pcb-face" x2="0.4" y2="1"><stop stop-color="#303945"/><stop offset="1" stop-color="#202530"/></linearGradient></defs>`;
+  const active = Math.floor((frame ?? 0) / 24);
+  const stage = (i, body) =>
+    !animated
+      ? active === i
+        ? body
+        : ''
+      : `<g data-stage="${i}" opacity="${i ? 0 : 1}" pointer-events="none">${stageVisibility(i, tl.events.length)}${body}</g>`;
+  const pads = (x, y, w, h, base, z) => {
+    if (!visible('base') || spread === 0 || lift < 0.001) return '';
+    return (
+      plane(base, plate(x, y, w, h, '#151d24', 6, '#73899e')) +
+      repeat(4, (i) => {
+        const a = x + (i % 2 ? w - 6 : 6),
+          b = y + (i > 1 ? h - 6 : 6);
+        return circuit(
+          [
+            [a, b, base],
+            [a, b, z],
+          ],
+          '#9cb5c9',
+          1.2,
+          'stroke-dasharray="4 5"',
+        );
+      })
+    );
+  };
+  if (visible('base')) {
+    out +=
+      `<g id="layer-base">` +
+      repeat(12, (i) =>
+        plane(
+          -8 - i * 2,
+          rect(
+            -i * 0.7,
+            -i * 0.7,
+            W + 1.4 * i,
+            H + 1.4 * i,
+            '#060a10',
+            24,
+            `opacity="${0.12 - i * 0.008}"`,
+          ),
+        ),
+      ) +
+      slab(0, 0, W, H, 18, 18, 'url(#pcb-metal)', 23) +
+      plane(18, plate(7, 7, W - 14, H - 14, 'none', 17, '#8497ab', 1)) +
+      slab(16, 15, 302, 478, 28, 9, '#202831', 12) +
+      slab(389, 15, 835, 478, 28, 9, '#202831', 12) +
+      plane(28, bolts(34, 34, 266, 440) + bolts(408, 34, 797, 440));
+    out += plane(
+      20,
+      repeat(26, (i) => rect(329, 269 + i * 7.5, 48, 5.2, '#e0af55', 0.8)) +
+        rect(320, 259, 10, 215, '#1a2430', 2) +
+        rect(376, 259, 11, 215, '#1a2430', 2),
+    );
+    out += plane(
+      28,
+      repeat(4, (i) => line(`M${967 + i * 6} 78v342`, '#677888', 1.8)) +
+        repeat(8, (i) => {
+          const x = 966 + (i % 4) * 6,
+            y = 94 + i * 42;
+          return (
+            line(`M${x} ${y}h${i % 2 ? 32 : -24}`, '#92a5b7', 1.4) +
+            circleAt(x, y, 5, '#8397ab') +
+            circleAt(x, y, 3, '#0d1218') +
+            circleAt(x + (i % 2 ? 32 : -24), y, 4, '#90a4b4')
+          );
+        }),
+    );
+    out +=
+      slab(400, 442, 251, 43, 34, 6, '#20344d', 5, blue) +
+      plane(34, monoText(525, 472, 'ROW LIST', 28, ice)) +
+      slab(667, 442, 510, 43, 34, 6, slate, 5) +
+      plane(34, monoText(922, 473, 'RNGD', 32)) +
+      '</g>';
+  }
+  const z = 42 + extra;
+  if (visible('host')) {
+    out +=
+      '<g id="layer-host">' +
+      slab(70, 31, 193, 56, 36 + extra, 8, 'url(#pcb-face)') +
+      plane(36 + extra, monoText(166, 71, 'HOST', 38));
+    out +=
+      pads(45, 110, 149, 140, 28, z - 10) +
+      slab(45, 110, 149, 140, z, 12, '#3b4959', 9) +
+      slab(57, 117, 125, 117, z + 15, 15, '#1e3044', 7) +
+      plane(z + 15, monoText(119, 187, 'CPU', 33, ice));
+    for (const x of [217, 260])
+      out += slab(x, 102, 29, 160, z, 13, slate, 4) + plane(z, slot(x + 6, 107));
+    out +=
+      slab(41, 290, 251, 122, 36, 8, '#1e3044', 7, blue) +
+      plane(36, monoText(166, 337, 'WRITE', 32, ice) + monoText(166, 384, `ROW ${row}`, 30, ice));
+    out +=
+      slab(69, 439, 200, 40, 34, 6, slate, 5) + plane(34, monoText(169, 467, 'ROW LIST', 26)) + '</g>';
+  }
+  if (visible('compute')) {
+    out += '<g id="layer-compute">';
+    for (let j = 0; j < 2; j++) {
+      const y = 36 + j * 201;
+      out +=
+        pads(432, y, 502, 192, 28, z - 10) +
+        slab(432, y, 502, 192, z, 12, 'url(#pcb-face)', 8) +
+        plane(z, monoText(683, y + 32, `CLUSTER ${j}`, 31));
+      for (let k = 0; k < 4; k++) {
+        const x = 442 + k * 123,
+          py = y + 51,
+          i = j * 4 + k;
+        const cells = repeat(8, (r) =>
+          repeat(
+            8,
+            (c) => 'M' + round(x + 11 + c * 11.8) + ' ' + round(py + 42 + r * 10.1) + 'h10.1v8.3h-10.1Z',
+          ),
+        );
+        const matrix = '<path d="' + cells + '" fill="#586979"/>';
+        const grid = '<path d="' + cells + '" fill="#79c3ff"/>';
+        out +=
+          `<g data-processor="${i}">` +
+          slab(x, py, 113, 132, z + 11, 11, '#202631', 6) +
+          plane(z + 11, monoText(x + 56, py + 32, `PE${i}`, 30) + matrix);
+        if (visible('signal'))
+          out += stage(
+            2,
+            plane(
+              z + 11,
+              plate(x, py, 113, 132, 'none', 6, blue, 3) +
+                `<g opacity="0.76">${
+                  animated
+                    ? animate(
+                        'opacity',
+                        Array.from({ length: 24 }, (_, f) =>
+                          round(0.28 + 0.65 * Math.max(0, 1 - Math.abs(f - (5 + i * 2)) / 5)),
+                        ),
+                        tl.frames,
+                        48,
+                      )
+                    : ''
+                }${grid}</g>`,
+            ),
+          );
+        out += '</g>';
+      }
+    }
+    out += '</g>';
+  }
+  if (visible('memory')) {
+    out += '<g id="layer-memory">';
+    for (let j = 0; j < 2; j++) {
+      const x = 1030,
+        y = 52 + j * 200,
+        stackZ = z + (1 - j) * spread * 0.29;
+      out += pads(x, y, 156, 173, 28, stackZ - 10) + slab(x, y, 156, 173, stackZ, 13, '#364250', 8);
+      const pitch = 5 + spread * 0.07;
+      for (let n = 1; n <= 5; n++)
+        out += slab(
+          x + 9,
+          y + 9,
+          138,
+          150,
+          stackZ + n * pitch,
+          4.8,
+          n === 5 ? '#222833' : '#34404f',
+          5,
+          '#9aaebd',
+        );
+      const teeth = repeat(
+        10,
+        (i) =>
+          plate(x + 18 + 12.2 * i, y + 19, 9, 18, '#354352', 1, light, 1) +
+          plate(x + 18 + 12.2 * i, y + 129, 9, 18, '#354352', 1, light, 1),
+      );
+      out +=
+        `<g data-stack="${j}">` +
+        plane(
+          stackZ + 5 * pitch,
+          teeth + monoText(x + 78, y + 81, `HBM${j}`, 33) + monoText(x + 78, y + 114, 'KV CACHE', 21),
+        );
+      if (visible('signal'))
+        out += stage(3, plane(stackZ + 5 * pitch, plate(x + 9, y + 9, 138, 150, 'none', 5, blue, 3.5)));
+      out += '</g>';
+    }
+    out += '</g>';
+  }
+  if (visible('base'))
+    out += slab(293, 327, 120, 63, 46, 13, '#212c37', 5) + plane(46, monoText(353, 378, 'PCIe', 24));
+  if (visible('signal') && visible('host') && visible('base')) {
+    const route = [
+        [302, 342, 46],
+        [426, 342, 46],
+        [426, 454, 34],
+      ],
+      track = circuit(route, blue, 4.5, 'stroke-dasharray="10 8"');
+    out +=
+      track +
+      route
+        .map((p) => circleAt(...project(...p), 5.7, ice) + circleAt(...project(...p), 3, '#182733'))
+        .join('');
+    function position(f) {
+      const t = pose(f).progress * 2,
+        index = Math.min(1, Math.floor(t));
+      return project(...route[index].map((v, k) => v + (route[index + 1][k] - v) * (t - index))).join(
+        ' ',
+      );
+    }
+    out += stage(
+      1,
+      `<g transform="translate(${position((frame ?? 0) % 24)})">${
+        animated
+          ? animate(
+              'translate',
+              Array.from({ length: 24 }, (_, i) => position(i)),
+              tl.frames,
+              24,
+            )
+          : ''
+      }${circleAt(0, 0, 15, '#64bdff55')}${circleAt(0, 0, 7, '#f2fbff')}</g>`,
+    );
+    out += stage(0, plane(36, plate(41, 290, 251, 122, 'none', 7, ice, 3.2)));
+  }
+  return out;
+}
+
 export function trace(study) {
+  if (study.kind === 'board3d') {
+    boardSettings(study);
+    return boardViews;
+  }
   if (study.kind === 'server') return serverViews;
   if (study.kind === 'rngd') return rngdViews;
   const { kind, input } = study,
@@ -1473,6 +1790,19 @@ export const examples = {
       [4, 3, '재생', 'blue', 5],
     ],
   ),
+  '입체 기판 · HOST와 RNGD': normalize({
+    title: 'HOST와 RNGD 입체 기판',
+    subtitle: '예시: CPU, PCIe, 두 연산 클러스터와 HBM 스택',
+    study: { kind: 'board3d', ...boardDefaults },
+    nodes: [],
+    layers: [
+      layer('base', '기판과 PCIe'),
+      layer('host', '호스트'),
+      layer('compute', '연산 클러스터'),
+      layer('memory', 'HBM 스택'),
+      layer('signal', '신호 강조'),
+    ],
+  }),
   '가속기 서버 · 내부 구조': normalize({
     title: '가속기 서버  /  내부 구조',
     subtitle: '가속기 카드 8장  ·  메인보드와 메모리  ·  냉각 팬과 방열판  ·  별도 전시 기판',
@@ -2502,14 +2832,21 @@ export function render(
     right = Math.max(1040, ...nodes.map((n) => n.x + size(n)[0] + 55)),
     top = Math.min(0, ...nodes.map((n) => n.y - size(n)[1] - 124)),
     bottom = Math.max(d.study ? 600 : 570, ...nodes.map((n) => n.y + size(n)[1] + 68));
-  const isRngd = d.study?.kind === 'rngd',
+  const isBoard = d.study?.kind === 'board3d',
+    isRngd = d.study?.kind === 'rngd',
     isServer = d.study?.kind === 'server';
   const [X, Y, W, H] =
-    view ?? (isRngd || isServer ? [0, 0, 1440, 978] : [left, top, right - left, bottom - top]);
+    view ??
+    (isBoard
+      ? [0, 0, 1440, 820]
+      : isRngd || isServer
+        ? [0, 0, 1440, 978]
+        : [left, top, right - left, bottom - top]);
   let fx = '',
     body = '';
   if (tl.math)
     body = drawMath(d, tl.math, isAnimated, frame, { text, rect, line, middle, stageVisibility, round });
+  else if (isBoard) body = drawBoard(d, tl, isAnimated, frame);
   else if (isServer) body = serverDrawing(d, tl, isAnimated, frame);
   else if (isRngd) body = rngdDrawing(d, icons, tl, isAnimated, frame);
   else if (d.study) body = studyLayers(d, tl, isAnimated, frame);
@@ -2549,5 +2886,5 @@ export function render(
     text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}${placedMarks(d, frames, isAnimated, artworkFrame)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, isBoard ? '#191d22' : 'white')}${isBoard ? '' : header}${body}${fx}${placedMarks(d, frames, isAnimated, artworkFrame)}</svg>`;
 }
