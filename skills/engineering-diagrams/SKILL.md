@@ -7,6 +7,22 @@ description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·
 
 Use the directory containing this file as `SKILL`. Use Node.js 20+ for scripts/build.mjs. The installed skill includes the React 19 UI bundle in kit/react-ui.js. No npm install, server or network is needed to generate and open diagrams. Reply in the user's language.
 
+## 시각화를 만들기 전
+
+새 도면을 만들거나 설명 방식을 바꿀 때는 아래 순서를 따른다. 1~3을 사용자 언어로 짧게 보여 준 뒤 4로 넘어간다. 사용자가 검토를 요청했다면 그 지점에서 멈춘다. 그 외에는 답을 기다리지 않고 이어서 만든다. 오탈자 수정, 주석 반영, 단순 내보내기는 요청한 범위만 처리한다.
+
+1. **어떻게 보여줄지 설명한다.** 사용자가 누구에게 무엇을 이해시키려는지 읽고, 핵심 결론을 한 문장으로 말한다. 첫 화면에서 무엇을 보고 어디를 따라가면 그 결론을 확인할 수 있는지 설명한다. 주제 이름만 보고 예제를 고르지 않는다.
+2. **설명 대본을 쓴다.** 시청자에게 말하듯 한 문장에 한 가지 변화나 관계를 담는다. 전체 구조를 먼저 소개하고, 근거와 결과를 연결한다. 입력값과 단위를 밝히고 계산에 쓰는 값이 어디서 나왔는지 결과보다 먼저 보여 준다. 사용자가 준 대본이 있으면 그 뜻과 조건을 유지한다. 대본은 화면을 설계하기 위한 글이다. 요청이 없으면 음성을 만들거나 전문을 도면에 넣지 않는다.
+3. **대본을 시각 표현으로 재해석한다.** 각 문장에 대응하는 대상과 눈으로 확인할 변화를 짝짓는다. 같은 입력이라도 순서를 묻는다면 이동 경로를, 크기를 비교한다면 공통 눈금 위의 차이를 보여 준다. 정지 도면은 시선이 옮겨 갈 위치와 읽는 순서로, 애니메이션은 전후 상태와 전환으로, 조작형은 사용자의 행동과 즉시 보이는 결과로 적는다. 사용자가 지정한 표현과 실제 수치, 인과관계는 유지한다. 설명용 가정은 예시로 표시한다.
+4. **시각화를 만들고 대본과 대조한다.** 이제 표현에 맞는 도면 형식과 부품을 고른다. 화면에는 구분에 필요한 이름, 수치, 기호만 남긴다. 대본의 각 문장을 어느 위치나 장면에서 확인할 수 있는지 실제 출력으로 점검한다. 설명과 다르면 해당 표현을 고치고 다시 확인한다.
+
+예시 입력: "8, 3, 5를 차례로 큐에 넣었는데 왜 3이 먼저 안 나와?"
+
+- 보여줄 방식: "큐에서는 숫자 크기와 관계없이 먼저 들어온 값이 먼저 나옵니다. 가로로 줄을 세워 8과 3 중 어느 쪽이 맨 앞인지 보여 드릴게요."
+- 대본: "8이 빈 줄에 먼저 들어옵니다. 3과 5는 차례로 그 뒤에 섭니다. 하나를 꺼내면 맨 앞의 8이 나갑니다. 이제 3이 맨 앞입니다."
+- 시각 표현: "같은 크기의 칸에 왼쪽부터 8, 3, 5를 차례로 놓습니다. 맨 앞의 8만 주황색으로 바꿔 위로 꺼냅니다. 남은 3과 5는 왼쪽으로 한 칸씩 옮깁니다."
+- 제작과 검증: `study.kind`는 `queue`, `input`은 `8,3,5,-`로 설정한다. 마지막 연산에서 꺼낸 값이 `8`이고 남은 순서가 `[3, 5]`인지 확인한다. 같은 숫자로 최솟값을 묻는다면 대기열 대신 수직선에 세 값을 찍어 가장 왼쪽의 `3`을 짚는다.
+
 ## Keep one working file
 
 - Update the existing HTML in place. For Signal Sheet use the same Signal-Sheet.html path throughout. Do not deliver new HTML files for features, examples, reviews or revisions unless the user asks for separate files. Keep examples in the editor. Build any temporary checks outside the deliverables folder.
@@ -26,7 +42,7 @@ Use the directory containing this file as `SKILL`. Use Node.js 20+ for scripts/b
 
 ## Design the graph
 
-1. Establish the engineering event first: what enters, what changes it, where it ends. Check interface names, signal polarity, units and directions against the user's material. When inputs are illustrative, identify the example. Never infer core counts from a symbol or treat playback duration as latency.
+1. Use the script to identify what enters, what changes it and where it ends. Check interface names, signal polarity, units and directions against the user's material. When inputs are illustrative, identify the example. Never infer core counts from a symbol or treat playback duration as latency.
 2. Run `node "$SKILL/scripts/build.mjs" list` for available templates and component IDs. Search with `node "$SKILL/scripts/build.mjs" icons circuit` or `icons brand-`. Read the nearest example in `kit/diagram.mjs`. Reuse `parts` for identical functions across figures. The 2D pictograms are schematic, not a physical layout or a quantitative chart. Use one color per role and name each transfer. For new patterns, extend the shared `block` renderer in a working copy, not a single exported diagram.
 3. Write a JSON project in scratch. IDs must be unique ASCII letters, digits, `_` or `-`. Use `type` for a component or `icon` for a Tabler name without prefix. Use centers spaced 360 × 240, three columns by default. Blocks measure 220 × 136. Leave room for labels and keep routes short. Omit layers for a single sheet; otherwise order back to front. An edge requires both endpoints visible. Use identical positive step numbers for parallel transfers. Use separate data and control paths when they differ.
 
