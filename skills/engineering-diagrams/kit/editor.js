@@ -1,0 +1,857 @@
+const $ = (id) => document.getElementById(id),
+  source = '<!doctype html>\n' + document.documentElement.outerHTML;
+const { icons, license } = JSON.parse($('library').textContent),
+  names = Object.keys(icons);
+let doc = JSON.parse($('project').textContent),
+  selection = '',
+  tab = 0,
+  mode = '',
+  startId = '',
+  zoom = 1,
+  frame = 0,
+  tl,
+  svg,
+  drag,
+  activeLayer = '',
+  last = 0,
+  playing = !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  dirty = false,
+  showNotes = true;
+const undo = [],
+  redo = [],
+  uid = () => 'id' + crypto.getRandomValues(new Uint32Array(2)).join('_');
+const item = (id) => [...doc.nodes, ...doc.edges].find((n) => n.id === id),
+  layerOf = (n) => doc.layers.find((l) => l.id === n?.layer),
+  locked = (n) => layerOf(n)?.lock;
+const glyph = (name, w = 18) =>
+  `<svg width="${w}" height="${w}" viewBox="0 0 24 24" aria-hidden="true">${symbol(icons, name, 'currentColor')}</svg>`;
+const btn = (k, label, icon, cls = '') =>
+  `<button type="button" class="${cls}" data-action="${k}" title="${esc(label)}" aria-label="${esc(label)}">${icon ? glyph(icon) : esc(label)}</button>`;
+const opt = (v, t, s) => `<option value="${esc(v)}" ${v === s ? 'selected' : ''}>${esc(t)}</option>`;
+const colorSelect = (id, v) =>
+  `<select aria-label="색상" id="${id}">${Object.keys(colors)
+    .map((k, i) => opt(k, ['청록', '파랑', '주황', '보라', '회색', '자주'][i], v))
+    .join('')}</select>`;
+const safeJSON = (v) => JSON.stringify(v).replaceAll('<', '\\u003c');
+function notify(s, error = false) {
+  $('status').textContent = s;
+  $('status').classList.toggle('error', error);
+}
+function markDirty() {
+  dirty = true;
+  $('saved').textContent = '변경됨';
+}
+function commit(fn, msg = '수정했습니다.', refresh = false) {
+  const before = structuredClone(doc);
+  try {
+    fn();
+    validate(doc, icons);
+    paint();
+  } catch (e) {
+    doc = before;
+    paint();
+    notify(e.message, true);
+    inspect();
+    return false;
+  }
+  undo.push(before);
+  if (undo.length > 60) undo.shift();
+  redo.length = 0;
+  markDirty();
+  inspect();
+  if (refresh || tab === 3) panel();
+  notify(msg);
+  return true;
+}
+function historyMove(from, to) {
+  if (!from.length) return;
+  to.push(doc);
+  doc = from.pop();
+  selection = '';
+  markDirty();
+  refresh();
+  notify(from === undo ? '실행을 취소했습니다.' : '다시 적용했습니다.');
+}
+function refresh() {
+  paint();
+  inspect();
+  panel();
+}
+function fit() {
+  const w = $('workspace'),
+    v = svg.viewBox.baseVal,
+    pad = parseFloat(getComputedStyle(w).padding) * 2 + 2;
+  const ratio =
+    Math.max(0.05, Math.min((w.clientWidth - pad) / v.width, (w.clientHeight - pad) / v.height)) * zoom;
+  $('paper').style.width = v.width * ratio + 'px';
+  $('paper').style.height = v.height * ratio + 'px';
+  $('fit').textContent = Math.round(100 * zoom) + '%';
+}
+function play(v) {
+  playing = v && tl.frames > 1;
+  last = performance.now();
+  $('play').innerHTML = glyph(playing ? 'player-pause' : 'player-play');
+  $('play').ariaLabel = playing ? '일시 정지' : '재생';
+  $('play').disabled = tl.frames < 2;
+}
+function seek(i) {
+  frame = Math.max(0, Math.min(tl.frames - 1, i));
+  svg.setCurrentTime((frame + 0.001) / 12);
+  $('frame').value = frame;
+  $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
+  const step = tl.steps[Math.floor(frame / 24)],
+    f = frame % 24;
+  $('phase').textContent = step
+    ? `${step}단계 · ${f < 3 ? '출발 준비' : f < 18 ? '전송 중' : '도착'}`
+    : tl.wave
+      ? `신호 ${1 + Math.floor(frame / 6)}칸`
+      : '연결 없음';
+}
+function tick(t) {
+  if (playing) {
+    const interval = 1000 / (12 * Number($('speed').value)),
+      delta = Math.floor((t - last) / interval);
+    if (delta > 0) {
+      last += interval * delta;
+      seek((frame + delta) % tl.frames);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+function paint(view) {
+  $('reviewData').textContent = safeJSON(reviewPacket());
+  tl = timeline(doc);
+  const s = render(doc, icons, license, true, view),
+    n = item(selection);
+  let overlay = '';
+  if (n && tl.nodes.includes(n)) {
+    const [w, h] = size(n);
+    overlay += rect(
+      n.x - w - 5,
+      n.y - h - 5,
+      w * 2 + 10,
+      h * 2 + 10,
+      'none',
+      11,
+      'stroke="#08786d" stroke-dasharray="5 3" stroke-width="2" pointer-events="none"',
+    );
+  }
+  if (showNotes && !document.body.classList.contains('present'))
+    doc.notes.forEach((a, i) => {
+      if (a.done === a.rev) return;
+      const target = item(a.target);
+      if (target && !layerOf(target).show) return;
+      const x = target?.x != null ? target.x + a.dx : a.x,
+        y = target?.y != null ? target.y + a.dy : a.y;
+      overlay += `<g data-pin="${a.id}" transform="translate(${x} ${y})" cursor="pointer"><circle r="14" fill="#b83e14" stroke="white" stroke-width="2"/>${text(0, 5, i + 1, 14, 'white', 700, 24, 'text-anchor="middle"')}</g>`;
+    });
+  $('paper').innerHTML = s.replace('</svg>', () => overlay + '</svg>');
+  svg = $('paper').firstElementChild;
+  svg.pauseAnimations();
+  if (n?.from) svg.querySelector(`[data-item="${n.id}"] path`)?.setAttribute('stroke', '#d1ece7');
+  $('frame').max = tl.frames - 1;
+  $('marks').innerHTML =
+    repeat(
+      Math.ceil(tl.frames / tl.stride),
+      (i) => `<i style="left:${(100 * i * tl.stride) / tl.frames}%"></i>`,
+    ) +
+    doc.notes
+      .filter((a) => a.done !== a.rev)
+      .map(
+        (a) =>
+          `<i class="flag" style="left:${(100 * Math.min(a.frame, tl.frames - 1)) / tl.frames}%"></i>`,
+      )
+      .join('');
+  seek(frame);
+  if (!view) {
+    play(playing);
+    fit();
+  }
+  $('summary').textContent = `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
+  $('template').value = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
+}
+function setMode(v) {
+  mode = v;
+  startId = '';
+  $('paper').classList.toggle('pick', !!mode);
+  for (const k of ['connect', 'annotate']) $(k).classList.toggle('active', mode === k);
+  if (v) play(false);
+  notify(
+    v === 'connect'
+      ? '출발 블록과 도착 블록을 차례로 클릭하세요.'
+      : v === 'annotate'
+        ? '의견을 남길 곳을 클릭하세요. 현재 프레임이 기록됩니다.'
+        : '선택 모드입니다.',
+  );
+}
+function download(name, content, mime) {
+  const blob = new Blob([content], { type: mime }),
+    link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = doc.title.replace(/[\\/:*?"<>|]/g, '_') + name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  notify(`${link.download} 다운로드를 요청했습니다.`);
+}
+function saveHTML() {
+  const html = source.replace(
+    /(<script type="application\/json" id="project">)[\s\S]*?(<\/script>)/,
+    (_, a, b) => a + safeJSON(doc) + b,
+  );
+  download('.html', html, 'text/html;charset=utf-8');
+  dirty = false;
+  $('saved').textContent = '저장 요청됨';
+}
+function inspect() {
+  const n = item(selection),
+    p = $('inspect');
+  p.onclick = null;
+  $('undo').disabled = !undo.length;
+  $('redo').disabled = !redo.length;
+  if (!n) {
+    p.innerHTML = `<span class="dim">도면</span><input aria-label="도면 제목" id="titleField" value="${esc(doc.title)}"><input aria-label="도면 설명" id="subField" class="grow" value="${esc(doc.subtitle)}" placeholder="설명">`;
+    $('titleField').onchange = (e) => commit(() => (doc.title = e.target.value || '새 도면'));
+    $('subField').onchange = (e) => commit(() => (doc.subtitle = e.target.value));
+    return;
+  }
+  if (locked(n)) {
+    p.innerHTML = `${glyph('lock')} ${esc(layerOf(n).name)} 레이어가 잠겨 있습니다.`;
+    return;
+  }
+  p.innerHTML =
+    (n.from
+      ? `<input id="label" aria-label="연결 이름" value="${esc(n.label)}" placeholder="연결 이름"><label>단계 <input aria-label="전송 단계" id="step" type="number" min="1" max="200" value="${n.step}"></label>${btn('reverse', '방향 전환', 'arrows-left-right')}`
+      : `<input id="name" aria-label="블록 이름" value="${esc(n.name)}"><input id="${n.bits ? 'bits' : 'detail'}" aria-label="${n.bits ? '파형' : '설명'}" placeholder="설명" value="${esc(n.bits ?? n.detail)}">`) +
+    colorSelect('color', n.color) +
+    `<select id="layer" aria-label="소속 레이어">${doc.layers
+      .filter((l) => !l.lock && l.show)
+      .map((l) => opt(l.id, l.name, n.layer))
+      .join('')}</select>` +
+    btn('delete', '삭제', 'trash') +
+    btn('close', '선택 해제', 'x', 'flat');
+  for (const el of p.querySelectorAll('input,select'))
+    el.onchange = () =>
+      commit(() => {
+        n[el.id] = el.id === 'step' ? Number(el.value) : el.value;
+      });
+  p.onclick = (e) => {
+    const k = e.target.closest('button')?.dataset.action;
+    if (k === 'reverse') commit(() => ([n.from, n.to] = [n.to, n.from]), '방향을 바꿨습니다.');
+    if (k === 'close') {
+      selection = '';
+      inspect();
+      paint();
+    }
+    if (k === 'delete') remove(n);
+  };
+}
+function remove(n) {
+  if (locked(n) || doc.edges.some((e) => locked(e) && (e.from === n.id || e.to === n.id)))
+    return notify('잠긴 레이어의 연결을 먼저 해제하세요.', true);
+  commit(
+    () => {
+      doc.nodes = doc.nodes.filter((x) => x !== n);
+      doc.edges = doc.edges.filter((x) => x !== n && x.from !== n.id && x.to !== n.id);
+      selection = '';
+    },
+    '삭제했습니다. 실행 취소로 복원할 수 있습니다.',
+    true,
+  );
+}
+function destination() {
+  const ok = (l) => l?.show && !l.lock;
+  return (doc.layers.find((l) => l.id === activeLayer && ok(l)) ?? doc.layers.findLast(ok))?.id;
+}
+function add(type, icon) {
+  const l = destination();
+  if (!l) return notify('표시된 레이어의 잠금을 풀어 주세요.', true);
+  const p = parts[type],
+    n = {
+      id: uid(),
+      layer: l,
+      name: p?.[0] ?? icon.replace(/^brand-/, '').replaceAll('-', ' '),
+      detail: '',
+      color: p?.[2] ?? 'blue',
+      ...(type ? { type } : { icon }),
+    };
+  let i = 0;
+  do {
+    n.x = 160 + (i % 3) * 360;
+    n.y = 200 + Math.floor(i / 3) * 240;
+    i++;
+  } while (
+    doc.nodes.some(
+      (x) => Math.abs(n.x - x.x) < size(x)[0] + 130 && Math.abs(n.y - x.y) < size(x)[1] + 80,
+    )
+  );
+  selection = n.id;
+  commit(() => doc.nodes.push(n), `${n.name} 추가 · ${doc.layers.find((x) => x.id === l).name}`);
+}
+function panel() {
+  const p = $('panel');
+  $('tabs').innerHTML = ['부품', '아이콘', '레이어', '주석']
+    .map((x, i) =>
+      btn(
+        'tab' + i,
+        x +
+          (i === 3 && doc.notes.some((n) => n.rev !== n.done)
+            ? ' ' + doc.notes.filter((n) => n.rev !== n.done).length
+            : ''),
+        null,
+        tab === i ? 'active' : '',
+      ),
+    )
+    .join('');
+  if (tab === 0) {
+    p.innerHTML =
+      '<input id="partQ" class="wide" placeholder="부품 검색" aria-label="부품 검색"><div id="items"></div>';
+    const search = () => {
+      $('items').innerHTML =
+        ['연산 및 메모리', '서비스 및 네트워크', '전원 및 신호']
+          .map((g, j) => {
+            const matching = Object.entries(parts).filter(
+              ([k, v], i) =>
+                Math.floor(i / 9) === j &&
+                [k, ...v].join(' ').toLowerCase().includes($('partQ').value.toLowerCase()),
+            );
+            return !matching.length
+              ? ''
+              : `<h3>${g}</h3><div class="grid">` +
+                  matching
+                    .map(
+                      ([k, [name, , color]]) =>
+                        `<button class="tile" data-part="${k}" aria-label="${name} 추가"><svg viewBox="-114 -72 228 144">${block({ name, type: k, color, detail: '' }, icons)}</svg>${name}</button>`,
+                    )
+                    .join('') +
+                  '</div>';
+          })
+          .join('') || '<p>검색 결과가 없습니다. 아이콘 탭에서도 찾아보세요.</p>';
+    };
+    $('partQ').oninput = search;
+    search();
+  }
+  if (tab === 1) {
+    p.innerHTML = `<input class="wide" id="q" type="search" placeholder="예: 서버, 회로, AWS" aria-label="아이콘 검색"><select class="wide spaced" id="category"><option value="">전체 ${names.length.toLocaleString()}개</option><option value="brand-">브랜드</option><option value="circuit-">전자회로</option><option value="device-">디바이스</option><option value="cloud">클라우드</option><option value="chart-">차트</option></select><h3 id="count"></h3><div class="grid iconGrid" id="result"></div><div class="row spaced">${btn('back', '이전')}${btn('more', '다음')}</div><details class="spaced"><summary>Tabler Icons 사용 조건</summary>${esc(license)}</details>`;
+    const keywords = {
+      서버: 'server',
+      디스크: 'disc',
+      칩: 'cpu',
+      회로: 'circuit',
+      반도체: 'cpu',
+      클라우드: 'cloud',
+      브랜드: 'brand',
+      전원: 'power',
+      그래프: 'chart',
+      센서: 'antenna',
+      보안: 'shield',
+      인증: 'lock',
+      네트워크: 'network',
+      데이터: 'database',
+      저항: 'resistor',
+      콘덴서: 'capacitor',
+      다이오드: 'diode',
+      도커: 'docker',
+      메모리: 'stack',
+      전압: 'voltmeter',
+      라우터: 'router',
+      스위치: 'switch',
+      깃허브: 'github',
+      컴퓨터: 'device-desktop',
+      신호: 'wave',
+      전기: 'circuit',
+      충전: 'battery',
+    };
+    let index = 0,
+      filtered = [];
+    const draw = () => {
+      $('count').textContent = filtered.length
+        ? `${index + 1} ~ ${Math.min(index + 48, filtered.length)} / ${filtered.length.toLocaleString()}`
+        : '검색 결과가 없습니다.';
+      $('result').innerHTML = filtered
+        .slice(index, index + 48)
+        .map(
+          (k) =>
+            `<button data-symbol="${k}" title="${k}" aria-label="${k}">${glyph(k, 25)}${k.replace(/^(brand|circuit|device)-/, '')}</button>`,
+        )
+        .join('');
+      p.querySelector('[data-action=back]').disabled = !index;
+      p.querySelector('[data-action=more]').disabled = index + 48 >= filtered.length;
+    };
+    const search = () => {
+      const q = $('q').value.trim().toLowerCase();
+      filtered = names.filter(
+        (k) =>
+          k.startsWith($('category').value) && k.includes(Object.hasOwn(keywords, q) ? keywords[q] : q),
+      );
+      if (!q && !$('category').value)
+        filtered = [
+          ...new Set([
+            ...Object.values(parts).map((v) => v[1]),
+            'brand-aws',
+            'brand-docker',
+            'brand-github',
+            'brand-azure',
+            'brand-python',
+            'brand-openai',
+            'circuit-resistor',
+            'circuit-capacitor',
+            ...filtered,
+          ]),
+        ];
+      index = 0;
+      draw();
+    };
+    $('q').oninput = $('category').onchange = search;
+    search();
+    for (const k of ['back', 'more'])
+      p.querySelector(`[data-action=${k}]`).onclick = () => {
+        index += k === 'more' ? 48 : -48;
+        draw();
+        p.scrollTop = 0;
+      };
+  }
+  if (tab === 2) {
+    p.innerHTML =
+      `<button data-action="newLayer" class="wide">${glyph('plus')}레이어 추가</button><p class="dim" id="layersHint">위쪽이 앞에 보입니다. 추가할 레이어를 고르세요.</p>` +
+      [...doc.layers]
+        .reverse()
+        .map(
+          (l) =>
+            `<div class="layer" data-layer="${l.id}"><div class="row">${btn('target', '이 레이어에 추가', l.id === destination() ? 'circle-dot' : 'plus', l.id === destination() ? 'active' : 'flat')}<input aria-label="레이어 이름" value="${esc(l.name)}"></div><div class="row spaced">${btn('show', l.show ? '숨기기' : '표시', l.show ? 'eye' : 'eye-off', 'flat')}${btn('lock', l.lock ? '잠금 해제' : '잠금', l.lock ? 'lock' : 'lock-open', 'flat')}${btn('up', '앞으로', 'arrow-up', 'flat')}${btn('down', '뒤로', 'arrow-down', 'flat')}${btn('drop', '빈 레이어 삭제', 'trash', 'flat')}</div></div>`,
+        )
+        .join('');
+    p.querySelectorAll('.layer input').forEach(
+      (el) =>
+        (el.onchange = () =>
+          commit(
+            () =>
+              (doc.layers.find((l) => l.id === el.closest('.layer').dataset.layer).name =
+                el.value.trim() || '레이어'),
+            '이름을 바꿨습니다.',
+            true,
+          )),
+    );
+  }
+  if (tab === 3) reviewPanel(p);
+}
+function editLayer(id, k) {
+  const i = doc.layers.findIndex((l) => l.id === id),
+    l = doc.layers[i];
+  if (k === 'target') {
+    if (l.lock || !l.show) return notify('표시와 잠금 상태를 확인하세요.', true);
+    activeLayer = id;
+    panel();
+    return notify(`${l.name}에 새 부품을 추가합니다.`);
+  }
+  commit(
+    () => {
+      if (k === 'newLayer') {
+        activeLayer = uid();
+        doc.layers.push(layer(activeLayer, '레이어 ' + (doc.layers.length + 1)));
+      }
+      if (k === 'lock' || k === 'show') l[k] = !l[k];
+      if (k === 'up' || k === 'down') {
+        const j = i + (k === 'up' ? 1 : -1);
+        if (!doc.layers[j]) throw Error('더 이동할 수 없습니다.');
+        [doc.layers[i], doc.layers[j]] = [doc.layers[j], l];
+      }
+      if (k === 'drop') {
+        if (
+          doc.layers.length === 1 ||
+          l.lock ||
+          [...doc.nodes, ...doc.edges].some((n) => n.layer === id)
+        )
+          throw Error('잠기지 않은 빈 레이어만 삭제할 수 있습니다.');
+        doc.layers.splice(i, 1);
+      }
+      selection = '';
+    },
+    '레이어를 변경했습니다.',
+    true,
+  );
+}
+let draft;
+function annotate(x, y, target, existing) {
+  play(false);
+  const n = item(target);
+  draft = existing
+    ? structuredClone(existing)
+    : {
+        id: uid(),
+        x,
+        y,
+        dx: x - (n?.x ?? 0),
+        dy: y - (n?.y ?? 0),
+        target,
+        layer: n?.layer ?? '',
+        frame,
+        rev: 0,
+        text: '',
+      };
+  $('comment').value = draft.text;
+  $('noteInfo').textContent =
+    `${n?.name || n?.label || '도면'} · ${draft.frame} f · (${Math.round(x)}, ${Math.round(y)})`;
+  $('patch').innerHTML = n
+    ? `<label>바로 적용할 수정안 (선택)</label><div class="stack"><input aria-label="변경할 이름" id="newLabel" placeholder="새 이름" value="${esc(draft.patch?.name ?? draft.patch?.label ?? '')}"><select id="newColor" aria-label="변경할 색상"><option value="">색상 유지</option>${colorSelect(
+        '',
+        draft.patch?.color,
+      )
+        .split('>')
+        .slice(1, -1)
+        .join('>')
+        .replace(
+          /<\/select$/,
+          '',
+        )}</select>${n.from ? `<input id="newStep" type="number" min="1" max="200" aria-label="변경할 단계" placeholder="전송 단계" value="${draft.patch?.step ?? ''}">` : `<input id="newDetail" aria-label="변경할 설명" placeholder="${n.bits ? '새 파형' : '새 설명'}" value="${esc(draft.patch?.detail ?? draft.patch?.bits ?? '')}">`}</div>`
+    : '';
+  $('dialog').showModal();
+  $('comment').focus();
+}
+$('noteForm').onsubmit = (e) => {
+  e.preventDefault();
+  const n = item(draft.target),
+    a = draft,
+    patch = {};
+  if (!$('comment').value.trim()) return $('comment').focus();
+  if (n) {
+    if ($('newLabel').value.trim()) patch[n.from ? 'label' : 'name'] = $('newLabel').value.trim();
+    if ($('newColor').value) patch.color = $('newColor').value;
+    if ($('newStep')?.value) patch.step = Number($('newStep').value);
+    if ($('newDetail')?.value) patch[n.bits ? 'bits' : 'detail'] = $('newDetail').value;
+  }
+  const comment = $('comment').value.trim();
+  if (a.text === comment && JSON.stringify(a.patch) === JSON.stringify(patch)) {
+    $('dialog').close();
+    return notify('주석에 변경이 없습니다.');
+  }
+  a.text = comment;
+  a.rev++;
+  a.patch = patch;
+  a.base = Object.fromEntries(Object.keys(patch).map((k) => [k, n[k]]));
+  a.reply = '';
+  tab = 3;
+  showNotes = true;
+  setMode('');
+  if (
+    commit(
+      () => {
+        const i = doc.notes.findIndex((x) => x.id === a.id);
+        if (i < 0) doc.notes.push(a);
+        else doc.notes[i] = a;
+      },
+      '주석을 기록했습니다. HTML 저장으로 보관하세요.',
+      true,
+    )
+  )
+    $('dialog').close();
+};
+function reviewPanel(p) {
+  const pending = doc.notes.filter((a) => a.done !== a.rev);
+  p.innerHTML =
+    `<div class="row"><strong class="grow">미반영 ${pending.length}건</strong>${btn('pins', showNotes ? '핀 숨기기' : '핀 표시', showNotes ? 'eye' : 'eye-off', 'flat')}</div><div class="stack spaced"><button class="primary" data-action="apply">피드백 적용</button><button data-action="export">변경분 JSON 저장</button><button data-action="import">수정본 JSON 열기</button></div><p class="dim">지정한 수정안만 바로 적용합니다. 이 탭에서 에이전트에게 주석 반영을 요청하거나 변경분 JSON을 전달하세요.</p>` +
+    doc.notes
+      .map(
+        (a, i) =>
+          `<div class="note" data-note="${a.id}"><div class="row">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span>${btn('edit', '주석 편집', 'pencil', 'flat')}</div><p>${esc(a.text)}</p>${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}</div>`,
+      )
+      .join('');
+}
+function applyNotes() {
+  const pending = doc.notes.filter((a) => a.done !== a.rev && Object.keys(a.patch).length);
+  if (!pending.length)
+    return notify('지정한 수정안이 없습니다. 글로 쓴 의견은 변경분 JSON으로 전달하세요.');
+  const edits = new Map();
+  commit(
+    () => {
+      for (const a of pending) {
+        const n = item(a.target);
+        if (!n || locked(n)) throw Error('대상이 사라졌거나 잠겨 있습니다.');
+        for (const [k, v] of Object.entries(a.patch)) {
+          const tag = n.id + ':' + k;
+          if ((edits.has(tag) && edits.get(tag) !== v) || (n[k] !== a.base[k] && n[k] !== v))
+            throw Error('수정안 충돌: 주석의 값과 현재 값을 확인하세요.');
+          edits.set(tag, v);
+        }
+      }
+      for (const a of pending) {
+        Object.assign(item(a.target), a.patch);
+        a.done = a.rev;
+        a.doneText = a.text;
+        a.reply = '지정한 값으로 변경했습니다.';
+      }
+    },
+    `${pending.length}건의 수정안을 적용했습니다.`,
+    true,
+  );
+}
+function reviewPacket() {
+  const changes = doc.notes
+    .filter((n) => n.done !== n.rev)
+    .map((n) => ({
+      id: n.id,
+      rev: n.rev,
+      delta: n.doneText && n.text.startsWith(n.doneText) ? n.text.slice(n.doneText.length) : n.text,
+    }));
+  return { format: 'signal-review/1', changes, project: doc };
+}
+function reviewAction(k, id) {
+  const a = doc.notes.find((v) => v.id === id);
+  if (k === 'pins') {
+    showNotes = !showNotes;
+    panel();
+    paint();
+  }
+  if (k === 'apply') applyNotes();
+  if (k === 'goto' || k === 'edit') {
+    play(false);
+    selection = a.target;
+    tab = 3;
+    frame = a.frame;
+    refresh();
+    $('panel').querySelector(`[data-note="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (k === 'edit') annotate(a.x, a.y, a.target, a);
+    else notify(a.text);
+  }
+  if (k === 'export') {
+    const packet = reviewPacket();
+    if (!packet.changes.length) return notify('새로 작성하거나 수정한 주석이 없습니다.');
+    download('.review.json', JSON.stringify(packet, null, 2), 'application/json');
+  }
+  if (k === 'import') $('import').click();
+}
+$('import').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+    if (obj.format !== 'signal-reply/1' || JSON.stringify(obj.base) !== JSON.stringify(doc))
+      throw Error('기준 도면이 다릅니다. 현재 변경분을 다시 저장해 주세요.');
+    commit(
+      () => {
+        for (const change of obj.changes) {
+          const n = item(change.target),
+            a = doc.notes.find((x) => x.id === change.id);
+          if (!a || a.rev !== change.rev || a.done === a.rev || !n || locked(n) || !change.reply)
+            throw Error('주석 버전, 답변 또는 잠금을 확인하세요.');
+          const allowed = n.from
+            ? ['label', 'step', 'color', 'dashed']
+            : ['name', 'detail', 'color', 'x', 'y', 'bits'];
+          for (const [k, v] of Object.entries(change.patch)) {
+            if (!allowed.includes(k) || typeof v !== typeof n[k])
+              throw Error('허용되지 않은 속성입니다.');
+            n[k] = v;
+          }
+          a.done = a.rev;
+          a.doneText = a.text;
+          a.reply = String(change.reply);
+        }
+      },
+      '검토한 변경을 반영했습니다.',
+      true,
+    );
+  } catch (err) {
+    notify(err.message, true);
+  } finally {
+    e.target.value = '';
+  }
+};
+function point(e) {
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+}
+$('paper').onpointerdown = (e) => {
+  if (e.button !== 0) return;
+  const id = e.target.closest('[data-item]')?.dataset.item || '',
+    pin = e.target.closest('[data-pin]')?.dataset.pin,
+    n = item(id),
+    p = point(e);
+  if (pin) return reviewAction('goto', pin);
+  if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (mode === 'connect') {
+    if (!n || n.from || n.bits) return notify('일반 블록을 선택하세요.', true);
+    if (!startId) {
+      startId = id;
+      selection = id;
+      paint();
+      inspect();
+      return notify(`${n.name}에서 연결할 도착 블록을 선택하세요.`);
+    }
+    if (startId === id) return notify('다른 도착 블록을 선택하세요.', true);
+    const l = doc.layers.find((l) => l.id === 'flow' && l.show && !l.lock)?.id ?? destination();
+    if (!l) return notify('레이어 잠금을 풀어 주세요.', true);
+    const link = {
+      id: uid(),
+      from: startId,
+      to: id,
+      step: Math.max(0, ...doc.edges.map((e) => e.step)) + 1,
+      label: '',
+      layer: l,
+      color: 'teal',
+    };
+    selection = link.id;
+    setMode('');
+    commit(() => doc.edges.push(link), '연결했습니다. 아래에서 이름과 순서를 바꿀 수 있습니다.');
+    return;
+  }
+  selection = id;
+  paint();
+  inspect();
+  if (n && !n.from && !locked(n)) {
+    const v = svg.viewBox.baseVal;
+    drag = { p, n, x: n.x, y: n.y, view: [v.x, v.y, v.width, v.height], before: structuredClone(doc) };
+    $('paper').setPointerCapture(e.pointerId);
+  }
+};
+$('paper').onpointermove = (e) => {
+  if (!drag) return;
+  const p = point(e),
+    { n, x, y, view } = drag;
+  n.x = n.bits ? x : Math.round((x + p.x - drag.p.x) / 10) * 10;
+  n.y = Math.round((y + p.y - drag.p.y) / 10) * 10;
+  if (doc.nodes.some((m) => m !== n && m.x === n.x && m.y === n.y)) return;
+  paint(view);
+};
+function finishDrag(e) {
+  if (!drag) return;
+  const { before, n, x, y } = drag;
+  drag = null;
+  if (n.x === x && n.y === y) return;
+  const overlap = doc.nodes.some(
+    (m) =>
+      m !== n &&
+      layerOf(m).show &&
+      Math.abs(m.x - n.x) < size(m)[0] + size(n)[0] + 5 &&
+      Math.abs(m.y - n.y) < size(m)[1] + size(n)[1] + 5,
+  );
+  if (overlap || e.type === 'pointercancel') {
+    doc = before;
+    notify('이동을 취소했습니다. 블록 사이에 간격을 두세요.', true);
+  } else {
+    undo.push(before);
+    redo.length = 0;
+    markDirty();
+    notify(`${n.name} 이동 · ${n.x}, ${n.y}`);
+  }
+  paint();
+  inspect();
+}
+$('paper').onpointerup = $('paper').onpointercancel = finishDrag;
+$('tabs').onclick = (e) => {
+  const k = e.target.closest('button')?.dataset.action;
+  if (k) {
+    tab = Number(k.at(-1));
+    panel();
+  }
+};
+$('panel').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const { part, symbol, action } = b.dataset;
+  if (part || symbol) return add(part, symbol);
+  if (tab === 2) editLayer(b.closest('[data-layer]')?.dataset.layer, action);
+  if (tab === 3) reviewAction(action, b.closest('[data-note]')?.dataset.note);
+};
+$('template').innerHTML =
+  opt('', '편집 중', '') +
+  Object.keys(examples)
+    .map((k) => opt(k, k))
+    .join('');
+$('template').firstElementChild.disabled = true;
+$('template').onchange = (e) => {
+  const d = examples[e.target.value];
+  if (!d) return;
+  setMode('');
+  selection = '';
+  frame = 0;
+  zoom = 1;
+  commit(
+    () => (doc = structuredClone(d)),
+    '예제를 열었습니다. 실행 취소로 이전 도면을 복원할 수 있습니다.',
+    true,
+  );
+  play(true);
+};
+$('logo').innerHTML = glyph('route-2', 26);
+$('logo').style.cssText = 'color:#00796f;display:flex';
+document.querySelectorAll('[data-icon]').forEach((b) => {
+  b.insertAdjacentHTML('afterbegin', glyph(b.dataset.icon));
+  if (b.title) b.ariaLabel = b.title;
+});
+$('undo').onclick = () => historyMove(undo, redo);
+$('redo').onclick = () => historyMove(redo, undo);
+$('cancel').onclick = () => $('dialog').close();
+$('dialog').onclose = () => {
+  if (mode) setMode('');
+};
+for (const id of ['connect', 'annotate']) $(id).onclick = () => setMode(mode === id ? '' : id);
+$('save').onclick = saveHTML;
+$('svg').onclick = () => download('.svg', render(doc, icons, license), 'image/svg+xml');
+$('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');
+$('play').onclick = () => play(!playing);
+$('frame').oninput = (e) => {
+  play(false);
+  seek(Number(e.target.value));
+};
+$('prev').onclick = () => {
+  play(false);
+  seek(frame - 1);
+};
+$('next').onclick = () => {
+  play(false);
+  seek(frame + 1);
+};
+$('minus').onclick = () => {
+  zoom = Math.max(0.4, zoom - 0.2);
+  fit();
+};
+$('plus').onclick = () => {
+  zoom = Math.min(4, zoom + 0.2);
+  fit();
+};
+$('fit').onclick = () => {
+  zoom = 1;
+  fit();
+};
+$('present').onclick = () => {
+  document.body.classList.toggle('present');
+  selection = '';
+  setMode('');
+  zoom = 1;
+  paint();
+  inspect();
+};
+window.onkeydown = (e) => {
+  if ($('dialog').open || e.target.matches('input,textarea,select')) return;
+  if (e.key === 'Escape') {
+    if (document.body.classList.contains('present')) $('present').click();
+    else {
+      setMode('');
+      selection = '';
+      inspect();
+      paint();
+    }
+  }
+  if (e.code === 'Space' && !e.target.matches('button')) {
+    e.preventDefault();
+    play(!playing);
+  }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    play(false);
+    seek(frame + (e.key === 'ArrowRight' ? 1 : -1));
+  }
+  if (e.key === 'Delete' && item(selection)) remove(item(selection));
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    $(e.shiftKey ? 'redo' : 'undo').click();
+  }
+};
+window.onbeforeunload = (e) => {
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+};
+validate(doc, icons);
+refresh();
+new ResizeObserver(fit).observe($('workspace'));
+requestAnimationFrame(tick);
