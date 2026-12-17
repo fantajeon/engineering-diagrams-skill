@@ -95,6 +95,221 @@ function play(v) {
   $('play').disabled = tl.frames < 2;
 }
 let manualCell = null;
+function spanLabel(a) {
+  if (a.endFrame === undefined) return '전체';
+  return (a.frame === a.endFrame ? a.frame : `${a.frame}~${a.endFrame}`) + ' f';
+}
+function spanOf(a) {
+  return a.endFrame === undefined ? [0, tl.frames - 1] : [a.frame, a.endFrame];
+}
+function sameSpan(a, b) {
+  return a?.frame === b.frame && a?.endFrame === b.endFrame;
+}
+function spanData(a) {
+  return a.endFrame === undefined ? {} : { frame: a.frame, endFrame: a.endFrame };
+}
+function railHTML() {
+  return '<div class="rail"><div class="spanBar" title="양끝을 끌어 구간을 조절하고 가운데를 끌어 옮기세요."><i data-side="start" title="시작 프레임"></i><i data-side="end" title="끝 프레임"></i></div></div>';
+}
+function showBar(rail, a) {
+  const [start, end] = spanOf(a),
+    n = tl.frames,
+    bar = rail.firstElementChild;
+  bar.hidden = start >= n;
+  bar.style.left = (100 * start) / n + '%';
+  bar.style.width = (100 * Math.max(0, Math.min(n, end + 1) - start)) / n + '%';
+  bar.classList.toggle('narrow', bar.getBoundingClientRect().width < 12);
+}
+let draggingSpan = null;
+function visibleAtFrame(a) {
+  return inSpan(draggingSpan?.id === a.id ? draggingSpan : a, frame);
+}
+function bindRail(rail, a, preview, finish) {
+  showBar(rail, a);
+  rail.onpointerdown = (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    play(false);
+    const [start, end] = spanOf(a),
+      n = tl.frames,
+      box = rail.getBoundingClientRect(),
+      side = e.target.dataset.side,
+      onBar = e.target.closest('.spanBar'),
+      index = (ev) => clamp(Math.floor((n * (ev.clientX - box.left)) / box.width), 0, n - 1),
+      first = index(e);
+    rail.setPointerCapture(e.pointerId);
+    let change = null;
+    rail.onpointermove = (ev) => {
+      const delta = Math.round((n * (ev.clientX - e.clientX)) / box.width);
+      if (!delta && !change) return;
+      let lo = start,
+        hi = Math.min(end, n - 1);
+      if (!onBar) {
+        lo = Math.min(first, index(ev));
+        hi = Math.max(first, index(ev));
+      } else if (side === 'start') lo = clamp(start + delta, 0, hi);
+      else if (side === 'end') hi = clamp(hi + delta, lo, n - 1);
+      else {
+        const shift = clamp(delta, -lo, n - 1 - hi);
+        lo += shift;
+        hi += shift;
+      }
+      change = lo === start && hi === end ? null : { frame: lo, endFrame: hi };
+      showBar(rail, change ?? a);
+      draggingSpan = change ? { id: a.id, ...change } : null;
+      preview(change ?? a, side === 'end' ? hi : lo);
+    };
+    rail.onpointerup = rail.onpointercancel = (ev) => {
+      draggingSpan = null;
+      rail.onpointermove = rail.onpointerup = rail.onpointercancel = null;
+      if (ev.type === 'pointercancel') {
+        showBar(rail, a);
+        preview(a, first);
+        return;
+      }
+      finish(change, index(ev));
+    };
+  };
+}
+function timeFields(host, a) {
+  host.className = 'timeFields';
+  const max = tl.frames - 1;
+  host.hidden = max < 1 && a.endFrame === undefined;
+  const input = (label) =>
+    `<label>${label}<input type="number" min="0" max="${max}" step="1" aria-label="${label} 프레임"></label>`;
+  host.innerHTML = `<div class="row"><strong class="grow">표시 구간</strong><button type="button">현재 한 칸</button><button type="button">전체</button></div>${railHTML()}<div class="row">${input('시작')}${input('끝')}</div><output></output>`;
+  const [lo, hi] = host.querySelectorAll('input'),
+    [one, all] = host.querySelectorAll('button'),
+    rail = host.querySelector('.rail');
+  function sync(v) {
+    const [start, end] = spanOf(v);
+    lo.value = start;
+    hi.value = end;
+    host.querySelector('output').textContent =
+      `${spanLabel(v)} · ${end - start + 1}칸 · ${((end - start + 1) / 12).toFixed(2)}초`;
+    one.setAttribute('aria-pressed', v.endFrame === v.frame);
+    all.setAttribute('aria-pressed', v.endFrame === undefined);
+    showBar(rail, v);
+  }
+  function set(start, end, f) {
+    play(false);
+    a.frame = start;
+    if (end === undefined) delete a.endFrame;
+    else a.endFrame = end;
+    sync(a);
+    if (a === markup) drawLanes();
+    seek(f);
+  }
+  for (const field of [lo, hi])
+    field.onchange = () => {
+      if (!field.value || !field.validity.valid) {
+        sync(a);
+        host.querySelector('output').textContent = '0부터 ' + max + '까지 정수를 입력하세요.';
+        return;
+      }
+      const f = Number(field.value);
+      set(Math.min(+lo.value, f, max), Math.min(max, Math.max(+hi.value, f)), f);
+    };
+  one.onclick = () => set(frame, frame, frame);
+  all.onclick = () => set(a.endFrame === undefined ? a.frame : frame, undefined, frame);
+  bindRail(
+    rail,
+    a,
+    (v, f) => {
+      sync(v);
+      seek(f);
+    },
+    (v, f) => {
+      if (v) set(v.frame, v.endFrame, clamp(f, v.frame, v.endFrame));
+      else set(f, f, f);
+    },
+  );
+  sync(a);
+}
+function drawLanes() {
+  const lanes = $('lanes');
+  lanes.replaceChildren();
+  if (tl.frames < 2 || document.body.classList.contains('present')) return;
+  const notes = doc.notes.map((n) => (n.id === markup?.id ? markup : n));
+  if (markup && !notes.includes(markup)) notes.push(markup);
+  for (const [i, a] of notes.entries()) {
+    const row = document.createElement('div'),
+      editing = a === markup;
+    row.className = 'lane' + (a.placed === a.rev ? ' placed' : '');
+    row.dataset.lane = a.id;
+    const label = `#${i + 1} ${a.mark ? markName(a.mark) : a.text}`;
+    row.innerHTML = `<button type="button" title="${esc(a.text)}">${esc(label)}</button>${railHTML()}<button type="button" class="spanText" title="주석 구간 편집">${spanLabel(a)}</button>`;
+    lanes.append(row);
+    const rail = row.querySelector('.rail'),
+      [jump, edit] = row.querySelectorAll('button');
+    jump.onclick = () => {
+      play(false);
+      if (markup) seek(a.frame);
+      else reviewAction('goto', a.id);
+    };
+    edit.onclick = () => {
+      if (!markup) reviewAction('edit', a.id);
+      else $('markTime').querySelector('input').focus();
+    };
+    if (markup && !editing) {
+      showBar(rail, a);
+      edit.disabled = true;
+      rail.style.pointerEvents = 'none';
+      continue;
+    }
+    bindRail(
+      rail,
+      a,
+      (v, f) => {
+        edit.textContent = spanLabel(v);
+        seek(f);
+      },
+      (v, f) => {
+        if (!v) {
+          seek(f);
+          return;
+        }
+        if (editing) {
+          Object.assign(a, v);
+          timeFields($('markTime'), a);
+          edit.textContent = spanLabel(a);
+          seek(clamp(f, v.frame, v.endFrame));
+          return;
+        }
+        frame = clamp(f, v.frame, v.endFrame);
+        commit(
+          () => {
+            Object.assign(a, v);
+            a.rev++;
+            a.reply = '';
+          },
+          `#${i + 1} 주석을 ${spanLabel(v)}로 변경했습니다.` +
+            (a.placed ? ' 바뀐 구간은 도면에 다시 적용하세요.' : ''),
+          true,
+        );
+      },
+    );
+  }
+}
+function syncSpans() {
+  document.body.style.setProperty('--head', (100 * (frame + 0.5)) / tl.frames + '%');
+  for (const el of svg.querySelectorAll('[data-preview],[data-pin]')) {
+    const a = doc.notes.find((n) => n.id === (el.dataset.preview || el.dataset.pin));
+    el.style.display = visibleAtFrame(a) ? '' : 'none';
+  }
+  if (markup && $('editing-mark'))
+    $('editing-mark').style.display = visibleAtFrame(markup) ? '' : 'none';
+  for (const row of $('lanes').children) {
+    const id = row.dataset.lane,
+      a = markup?.id === id ? markup : doc.notes.find((n) => n.id === id);
+    row.classList.toggle('now', visibleAtFrame(a));
+  }
+  for (const row of $('panel').querySelectorAll('[data-note]')) {
+    const a = doc.notes.find((n) => n.id === row.dataset.note);
+    row.classList.toggle('current', !!a && a.endFrame !== undefined && visibleAtFrame(a));
+  }
+}
+
 function seek(i) {
   if (manualCell) {
     manualCell = null;
@@ -106,6 +321,7 @@ function seek(i) {
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
+  syncSpans();
   $('counter').textContent = `${frame} / ${tl.frames - 1} f`;
   const step = tl.steps[Math.floor(frame / 24)],
     f = frame % 24;
@@ -176,18 +392,11 @@ function paint(view) {
         $('placed-' + a.id)?.setAttribute('visibility', 'hidden');
   if (n?.from) svg.querySelector(`[data-item="${n.id}"] path`)?.setAttribute('stroke', '#d1ece7');
   $('frame').max = tl.frames - 1;
-  $('marks').innerHTML =
-    repeat(
-      Math.ceil(tl.frames / tl.stride),
-      (i) => `<i style="left:${(100 * i * tl.stride) / tl.frames}%"></i>`,
-    ) +
-    doc.notes
-      .filter((a) => a.done !== a.rev)
-      .map(
-        (a) =>
-          `<i class="flag" style="left:${(100 * Math.min(a.frame, tl.frames - 1)) / tl.frames}%"></i>`,
-      )
-      .join('');
+  $('marks').innerHTML = repeat(
+    Math.ceil(tl.frames / tl.stride),
+    (i) => '<i style="left:' + (100 * i * tl.stride) / tl.frames + '%"></i>',
+  );
+  drawLanes();
   seek(frame);
   if (!view) {
     play(playing);
@@ -973,6 +1182,7 @@ function startMark(note) {
   showNotes = true;
   selection = '';
   markup = structuredClone(note);
+  if (!inSpan(markup, frame)) frame = markup.frame;
   markup.mark ??= {};
   markup.keep = true;
   document.body.classList.add('placing');
@@ -989,6 +1199,7 @@ function startMark(note) {
   notify('도면에서 끌어 배치하세요. 숫자로도 위치를 바꿀 수 있습니다.');
 }
 function endMark() {
+  play(false);
   markup = null;
   gesture = null;
   document.body.classList.remove('placing');
@@ -1005,6 +1216,7 @@ function liveMark() {
     'beforeend',
     `<g id="editing-mark">${drawMark(markup.mark, !markup.clean)}</g>`,
   );
+  syncSpans();
   const applied = $('placed-' + markup.id);
   if (applied) applied.setAttribute('visibility', 'hidden');
   for (const el of $('markPanel').querySelectorAll('[data-point]')) {
@@ -1028,12 +1240,13 @@ function markForm() {
         `<span class="dim">${i === 0 ? '시작' : i === p.points.length - 1 ? '끝' : '제어 ' + i}</span>${field(i, 0)}${field(i, 1)}`,
     )
     .join('');
-  host.innerHTML = `<div class="row"><strong class="grow">${markName(a.mark)}</strong><span class="num">${a.frame} f</span></div><textarea id="markText" class="spaced" rows="2" maxlength="3000" aria-label="주석 내용" placeholder="주석 내용 (선택)">${esc(a.text)}</textarea>
+  host.innerHTML = `<div class="row"><strong class="grow">${markName(a.mark)}</strong></div><div id="markTime"></div><textarea id="markText" class="spaced" rows="2" maxlength="3000" aria-label="주석 내용" placeholder="주석 내용 (선택)">${esc(a.text)}</textarea>
  ${p ? `<h3>선과 제어점</h3><div class="row"><input type="color" id="pen" aria-label="선 색상" value="${p.color}"><label>굵기<input type="number" min="1" max="20" step="1" id="penW" value="${p.width}"></label><select id="pathType" aria-label="선 종류">${opt('2', '직선', String(p.points.length))}${opt('4', '베지어', String(p.points.length))}</select></div><div class="row spaced"><label><input type="checkbox" id="arrow" ${p.arrow ? 'checked' : ''}> 화살표</label><label><input type="checkbox" id="dash" ${p.dash ? 'checked' : ''}> 점선</label></div><div class="markCoords"><span></span><small>X</small><small>Y</small>${coords}</div>` : ''}
  ${q ? `<h3>사진 위치와 크기</h3><div class="row">${box('x', 'X')}${box('y', 'Y')}</div><div class="row">${box('w', '너비')}${box('h', '높이')}</div><div class="row spaced"><label><input id="keep" type="checkbox" ${a.keep ? 'checked' : ''}> 비율 고정</label><select id="fitImage" aria-label="사진 맞춤">${opt('meet', '전체 보기', q.fit)}${opt('slice', '채우기', q.fit)}</select></div><div class="row spaced"><select class="grow" id="alignImage" aria-label="사진 정렬">${['YMin', 'YMid', 'YMax'].map((y, j) => ['xMin', 'xMid', 'xMax'].map((x, i) => opt(x + y, ['왼쪽 위', '가운데 위', '오른쪽 위', '왼쪽', '중앙', '오른쪽', '왼쪽 아래', '가운데 아래', '오른쪽 아래'][3 * j + i], q.align)).join('')).join('')}</select><button id="ratioReset">원본 비율</button></div><label class="row spaced">불투명도 <input type="range" min="5" max="100" value="${Math.round(q.opacity * 100)}" id="alpha" class="grow"><span id="alphaValue">${Math.round(q.opacity * 100)}%</span></label>` : ''}
  <div class="row spaced"><button class="grow" id="choosePhoto">${q ? '사진 교체' : '사진 첨부'}</button>${p && q ? '<button id="noPhoto">사진 빼기</button>' : ''}${q && !p ? '<button id="addLine">선 추가</button>' : ''}</div>
  <p class="dim">${p ? '흰 점은 끝점, 노란 점은 곡선 제어점입니다. ' : ''}${q ? '사진을 끌어 옮기고 모서리로 크기를 조절하세요. ' : ''}배치는 도면 좌표 기준입니다.</p>
  <div class="markFooter stack"><button id="cleanView">${a.clean ? '조절점 표시' : '조절점 숨기기'}</button><div class="row"><button id="markCancel">취소</button><button class="primary grow" id="markSave">주석 저장</button></div></div>`;
+  timeFields($('markTime'), a);
   $('markText').oninput = (e) => (a.text = e.target.value);
   $('markCancel').onclick = () => {
     endMark();
@@ -1234,8 +1447,14 @@ function saveMark() {
     a.y = a.dy = y;
   }
   const old = doc.notes.find((n) => n.id === a.id);
+  if (!inSpan(a, frame)) frame = a.frame;
   a.text = a.text.trim() || markName(a.mark);
-  if (old && old.text === a.text && JSON.stringify(old.mark) === JSON.stringify(a.mark)) {
+  if (
+    old &&
+    sameSpan(old, a) &&
+    old.text === a.text &&
+    JSON.stringify(old.mark) === JSON.stringify(a.mark)
+  ) {
     endMark();
     return notify('주석에 변경이 없습니다.');
   }
@@ -1261,6 +1480,7 @@ function markStart(e, p) {
   const b = bounds(),
     a = [round(p.x), round(p.y)];
   if (markup) {
+    play(false);
     const h = e.target.closest('[data-handle]')?.dataset.handle;
     if (!h) return;
     gesture = { h, a, initial: structuredClone(markup.mark) };
@@ -1354,7 +1574,7 @@ function applyMark(a) {
         throw Error('주석 대상의 잠금 또는 삭제 상태를 확인하세요.');
       doc.artwork ??= [];
       const i = doc.artwork.findIndex((v) => v.id === a.id),
-        entry = { id: a.id, mark: structuredClone(a.mark) };
+        entry = { id: a.id, ...spanData(a), mark: structuredClone(a.mark) };
       if (i < 0) doc.artwork.push(entry);
       else doc.artwork[i] = entry;
       if (!Object.keys(a.patch).length) {
@@ -1364,7 +1584,7 @@ function applyMark(a) {
       a.placed = a.rev;
       a.reply = '도면에 배치했습니다.';
     },
-    '배치가 적용됐습니다. 모든 프레임과 SVG에 포함됩니다.',
+    `도면에 적용했습니다. 표시 구간: ${spanLabel(a)}.`,
     true,
   );
 }
@@ -1386,14 +1606,14 @@ function unplace(id) {
 function markButtons(a) {
   if (!a.mark) return '';
   const placed = doc.artwork?.some((x) => x.id === a.id);
-  return `<small>${markName(a.mark)}${placed ? ' · 도면에 배치됨' : ' · 주석 전용'}</small>${a.mark.photo ? `<img alt="첨부한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced wrap">${a.placed !== a.rev ? btn('placeMark', '도면에 적용', null, 'primary') : ''}${placed ? btn('unplace', '도면에서 빼기') : ''}</div>`;
+  return `<small>${markName(a.mark)}${placed ? (a.placed === a.rev ? ' · 도면에 배치됨' : ' · 이전 배치 유지 중') : ' · 주석 전용'}</small>${a.mark.photo ? `<img alt="첨부한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced wrap">${a.placed !== a.rev ? btn('placeMark', '도면에 적용', null, 'primary') : ''}${placed ? btn('unplace', '도면에서 빼기') : ''}</div>`;
 }
 function detachedMarks() {
   return (doc.artwork ?? [])
     .filter((x) => !doc.notes.some((a) => a.id === x.id))
     .map(
       (a) =>
-        `<div class="note" data-note="${a.id}"><small>${markName(a.mark)} · 도면에 배치됨</small>${a.mark.photo ? `<img alt="배치한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced">${btn('recover', '주석으로 열기')}${btn('unplace', '도면에서 빼기')}</div></div>`,
+        `<div class="note" data-note="${a.id}"><small>${markName(a.mark)} · ${spanLabel(a)} · 도면에 배치됨</small>${a.mark.photo ? `<img alt="배치한 사진" src="${a.mark.photo.src}">` : ''}<div class="row spaced">${btn('recover', '주석으로 열기')}${btn('unplace', '도면에서 빼기')}</div></div>`,
     )
     .join('');
 }
@@ -1419,13 +1639,14 @@ function annotate(x, y, target, existing) {
         dy: y - (n?.y ?? 0),
         target,
         layer: n?.layer ?? '',
+        patch: {},
+        base: {},
         frame,
         rev: 0,
         text: '',
       };
   $('comment').value = draft.text;
-  $('noteInfo').textContent =
-    `${n?.name || n?.label || '도면'} · ${draft.frame} f · (${Math.round(x)}, ${Math.round(y)})`;
+  $('noteInfo').textContent = `${n?.name || n?.label || '도면'} · (${Math.round(x)}, ${Math.round(y)})`;
   $('patch').innerHTML = n
     ? `<label>바로 적용할 수정안 (선택)</label><div class="stack"><input aria-label="변경할 이름" id="newLabel" placeholder="새 이름" value="${esc(draft.patch?.name ?? draft.patch?.label ?? '')}"><select id="newColor" aria-label="변경할 색상"><option value="">색상 유지</option>${colorSelect(
         '',
@@ -1440,6 +1661,7 @@ function annotate(x, y, target, existing) {
         )}</select>${n.from ? `<input id="newStep" type="number" min="1" max="200" aria-label="변경할 단계" placeholder="전송 단계" value="${draft.patch?.step ?? ''}">` : `<input id="newDetail" aria-label="변경할 설명" placeholder="${n.bits ? '새 파형' : '새 설명'}" value="${esc(draft.patch?.detail ?? draft.patch?.bits ?? '')}">`}</div>`
     : '';
   $('dialog').showModal();
+  timeFields($('pointTime'), draft);
   $('comment').focus();
 }
 $('noteForm').onsubmit = (e) => {
@@ -1449,10 +1671,18 @@ $('noteForm').onsubmit = (e) => {
   if (!$('comment').value.trim()) return $('comment').focus();
   readPatch(a);
   const comment = $('comment').value.trim();
-  if (a.text === comment && JSON.stringify(a.patch) === previous) {
+  if (
+    sameSpan(
+      doc.notes.find((n) => n.id === a.id),
+      a,
+    ) &&
+    a.text === comment &&
+    JSON.stringify(a.patch) === previous
+  ) {
     $('dialog').close();
     return notify('주석에 변경이 없습니다.');
   }
+  if (!inSpan(a, frame)) frame = a.frame;
   a.text = comment;
   a.rev++;
   a.reply = '';
@@ -1475,14 +1705,15 @@ $('noteForm').onsubmit = (e) => {
 function reviewPanel(p) {
   const pending = doc.notes.filter((a) => a.done !== a.rev);
   p.innerHTML =
-    `<div class="row"><strong class="grow">미반영 ${pending.length}건</strong>${btn('pins', showNotes ? '핀 숨기기' : '핀 표시', showNotes ? 'eye' : 'eye-off', 'flat')}</div><div class="stack spaced"><button class="primary" data-action="apply">피드백 적용</button><button data-action="export">변경분 JSON 저장</button><button data-action="import">수정본 JSON 열기</button></div><p class="dim">피드백 적용은 입력한 속성만 바꿉니다. 선과 사진은 각 주석에서 도면에 적용하세요. 사진은 HTML과 변경분 JSON에도 포함됩니다.</p>` +
+    `<div class="row"><strong class="grow">미반영 ${pending.length}건</strong>${btn('pins', showNotes ? '핀 숨기기' : '핀 표시', showNotes ? 'eye' : 'eye-off', 'flat')}</div><div class="stack spaced"><button class="primary" data-action="apply">피드백 적용</button><button data-action="export">변경분 JSON 저장</button><button data-action="import">수정본 JSON 열기</button></div><p class="dim">막대 양끝을 끌면 길이가 바뀝니다. 오른쪽 숫자를 누르면 구간을 편집할 수 있습니다. 선과 사진은 도면에 적용해야 SVG에 들어갑니다. HTML과 JSON에는 첨부 사진이 포함됩니다.</p>` +
     doc.notes
       .map(
         (a, i) =>
-          `<div class="note" data-note="${a.id}"><div class="row wrap">${btn('goto', `#${i + 1} · ${a.frame} f`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span></div><p>${esc(a.text)}</p>${markButtons(a)}${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}<div class="row spaced"><button type="button" data-action="edit" aria-label="주석 편집">${glyph('pencil', 15)}편집</button><button type="button" data-action="removeNote" aria-label="주석 삭제" style="color:#a52e24">${glyph('trash', 15)}삭제</button></div></div>`,
+          `<div class="note" data-note="${a.id}"><div class="row wrap">${btn('goto', `#${i + 1} · ${spanLabel(a)}`)}<span class="badge">${a.done === a.rev ? '반영됨' : Object.keys(a.patch).length ? '수정안' : '검토 대기'}</span></div><p>${esc(a.text)}</p>${markButtons(a)}${Object.keys(a.patch).length ? `<small>수정안: ${esc(Object.values(a.patch).join(' · '))}</small>` : ''}${a.reply ? `<p><strong>답변</strong> ${esc(a.reply)}</p>` : ''}<div class="row spaced"><button type="button" data-action="edit" aria-label="주석 편집">${glyph('pencil', 15)}편집</button><button type="button" data-action="removeNote" aria-label="주석 삭제" style="color:#a52e24">${glyph('trash', 15)}삭제</button></div></div>`,
       )
       .join('') +
     detachedMarks();
+  syncSpans();
 }
 function applyNotes() {
   const pending = doc.notes.filter((a) => a.done !== a.rev && Object.keys(a.patch).length);
@@ -1523,6 +1754,8 @@ function reviewPacket() {
     .map((n) => ({
       id: n.id,
       rev: n.rev,
+      frame: n.frame,
+      endFrame: n.endFrame ?? null,
       delta: n.doneText && n.text.startsWith(n.doneText) ? n.text.slice(n.doneText.length) : n.text,
     }));
   return { format: 'signal-review/1', changes, project: doc };
@@ -1532,8 +1765,9 @@ function reviewAction(k, id) {
   if (k === 'placeMark') return applyMark(a);
   if (k === 'unplace') return unplace(id);
   if (k === 'recover') {
-    const m = doc.artwork.find((x) => x.id === id).mark;
-    return startMark({ ...newNote(0, 0), id, mark: m });
+    const m = doc.artwork.find((x) => x.id === id);
+    frame = m.frame ?? frame;
+    return startMark({ ...newNote(0, 0), ...spanData(m), id, mark: m.mark });
   }
   if (k === 'edit' && a?.mark) {
     frame = a.frame;
@@ -1745,7 +1979,7 @@ $('save').onclick = () => saveHTML(false);
 $('svg').onclick = () =>
   download(
     tl.math ? '.plot.svg' : doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
-    render(doc, icons, license, false, null, manualCell ?? frame),
+    render(doc, icons, license, false, null, manualCell ?? frame, frame),
     'image/svg+xml',
   );
 $('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');

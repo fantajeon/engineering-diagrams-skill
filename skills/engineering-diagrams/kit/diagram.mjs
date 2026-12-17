@@ -831,9 +831,60 @@ export function drawMark(m, editing = false) {
       .join('');
   return body;
 }
-function placedMarks(d) {
+function validateSpan(a) {
+  if (a.endFrame === undefined) return;
+  if (
+    !Number.isSafeInteger(a.frame) ||
+    a.frame < 0 ||
+    !Number.isSafeInteger(a.endFrame) ||
+    a.endFrame < a.frame
+  )
+    throw Error('주석의 시작과 끝을 순서대로 입력하세요.');
+}
+export function inSpan(a, f) {
+  return a.endFrame === undefined || (f >= a.frame && f <= a.endFrame);
+}
+function placedMarks(d, frames, animated, current) {
   return (d.artwork ?? [])
-    .map((a) => `<g id="placed-${a.id}" pointer-events="none">${drawMark(a.mark)}</g>`)
+    .map((a) => {
+      if (!animated && !inSpan(a, current ?? frames - 1)) return '';
+      let gate = '',
+        display = '';
+      if (animated && a.endFrame !== undefined) {
+        if (a.frame >= frames) return '';
+        const times = [0],
+          values = [a.frame ? 'none' : 'inline'];
+        if (a.frame) {
+          display = ' display="none"';
+          times.push(a.frame / frames);
+          values.push('inline');
+        }
+        // The last cell stays on screen for a full 1/12 second.
+        if (a.endFrame < frames - 1) {
+          times.push((a.endFrame + 1) / frames);
+          values.push('none');
+        }
+        if (times.length > 1)
+          gate =
+            '<animate attributeName="display" values="' +
+            values.join(';') +
+            '" keyTimes="' +
+            times.join(';') +
+            '" dur="' +
+            frames / 12 +
+            's" calcMode="discrete" repeatCount="indefinite"/>';
+      }
+      return (
+        '<g id="placed-' +
+        a.id +
+        '" pointer-events="none"' +
+        display +
+        '>' +
+        gate +
+        drawMark(a.mark) +
+        '</g>'
+      );
+    })
     .join('');
 }
 
@@ -895,10 +946,12 @@ export function validate(d, icons) {
   for (const a of d.artwork ?? []) {
     if (!key(a.id) || placements.has(a.id)) throw Error('도면 배치 ID 오류');
     placements.add(a.id);
+    validateSpan(a);
     validateMark(a.mark);
   }
   for (const a of d.notes) {
     unique(a.id);
+    validateSpan(a);
     if (a.mark) validateMark(a.mark);
     if (
       typeof a.text !== 'string' ||
@@ -1602,7 +1655,15 @@ function motion(r, e, b, tl) {
     .join('');
   return `<g pointer-events="none" data-motion="${e.id}"><g opacity="0">${key('opacity', (i) => (i < 3 ? 0.88 : i < 18 ? 0.55 : 0))}${line(r.d, c, 3.8)}</g><path d="${r.d}" stroke="${c}" stroke-width="7" fill="none" opacity="0">${key('opacity', (i) => (i < 18 ? 0.16 : 0))}</path>${trail}<circle cx="${x}" cy="${y}" r="1" stroke="${c}" fill="none" stroke-width="3" opacity="0">${key('r', (i) => Math.max(1, (i - 17) * 4))}${key('opacity', (i) => (i >= 18 ? (23 - i) / 5 : 0))}</circle><rect x="${b.x - w}" y="${b.y - h}" width="${2 * w}" height="${2 * h}" rx="9" stroke="${c}" stroke-width="4" fill="none" opacity="0">${key('opacity', (i) => (i < 18 ? 0 : [1, 0.94, 0.72, 0.46, 0.24, 0][i - 18]))}</rect></g>`;
 }
-export function render(d, icons, license, isAnimated = false, view = null, frame = null) {
+export function render(
+  d,
+  icons,
+  license,
+  isAnimated = false,
+  view = null,
+  frame = null,
+  artworkFrame = frame,
+) {
   const tl = timeline(d),
     { nodes, map, edges, wave, frames } = tl;
   const left = Math.min(0, ...nodes.map((n) => n.x - size(n)[0] - 55)),
@@ -1650,5 +1711,5 @@ export function render(d, icons, license, isAnimated = false, view = null, frame
     text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}${placedMarks(d)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" font-family="-apple-system,BlinkMacSystemFont,Arial,Apple SD Gothic Neo,Malgun Gothic,sans-serif" role="img" aria-label="${esc(d.title)}"><title>${esc(d.title)}</title><desc>${esc(d.subtitle)}</desc><metadata>${esc(license)}</metadata>${rect(X, Y, W, H, 'white')}${header}${body}${fx}${placedMarks(d, frames, isAnimated, artworkFrame)}</svg>`;
 }

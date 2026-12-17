@@ -304,3 +304,82 @@ test('forbid remote images, active SVG, invalid pixels, untrusted paths and styl
   );
   assert.throws(() => validateMark({ path: { ...stroke, color: 'red" onclick="x' } }));
 });
+import { inSpan } from '../skills/engineering-diagrams/kit/diagram.mjs';
+test('range includes both ends; untimed notes retain the original frame as a bookmark', () => {
+  const a = { frame: 18, endFrame: 41 };
+  assert.deepEqual(
+    [17, 18, 41, 42].map((f) => inSpan(a, f)),
+    [false, true, true, false],
+  );
+  assert.deepEqual(
+    [0, 34, 47].map((f) => inSpan({ frame: 34 }, f)),
+    [true, true, true],
+  );
+  assert.deepEqual(
+    [7, 8, 9].map((f) => inSpan({ frame: 8, endFrame: 8 }, f)),
+    [false, true, false],
+  );
+});
+test('timed proposals stay private and static artwork is present only in the selected frames', () => {
+  const d = structuredClone(demo),
+    mark = { photo, path: stroke };
+  const a = {
+    id: 'timed',
+    x: 2,
+    y: 2,
+    dx: 2,
+    dy: 2,
+    text: 'comment',
+    target: '',
+    rev: 1,
+    frame: 5,
+    endFrame: 7,
+    base: {},
+    patch: {},
+    mark,
+  };
+  d.notes = [a];
+  validate(d, icons);
+  const still = (f) => render(d, icons, license, false, null, f);
+  assert.doesNotMatch(still(6), /<image|placed-timed/);
+  assert.doesNotMatch(render(d, icons, license, true), /<image|placed-timed/);
+  d.artwork = [{ id: a.id, frame: 5, endFrame: 7, mark }];
+  a.endFrame = 15;
+  for (const f of [4, 8, 15, null]) assert.doesNotMatch(still(f), /<image|placed-timed/);
+  for (const f of [5, 6, 7]) assert.match(still(f), /<image/);
+  d.notes = [];
+  assert.match(still(6), /<image/);
+});
+test('motion SVG uses a discrete off switch on the first frame after the interval', () => {
+  const d = structuredClone(demo),
+    frames = timeline(d).frames;
+  const motion = (frame, endFrame) => {
+    d.artwork = [{ id: 'range', frame, endFrame, mark: { path: stroke } }];
+    validate(d, icons);
+    return render(d, icons, license, true);
+  };
+  const clip = motion(3, 8);
+  assert.ok(
+    clip.includes(
+      `values="none;inline;none" keyTimes="0;${3 / frames};${9 / frames}" dur="${frames / 12}s"`,
+    ),
+  );
+  assert.match(motion(0, 0), /attributeName="display" values="inline;none"/);
+  assert.match(motion(frames - 1, frames - 1), /attributeName="display" values="none;inline"/);
+  assert.doesNotMatch(motion(0, frames - 1), /attributeName="display"/);
+  assert.doesNotMatch(motion(frames, frames + 2), /placed-range/);
+});
+test('reject reversed, negative, fractional and nonnumeric span endpoints', () => {
+  const d = structuredClone(demo);
+  for (const [frame, endFrame] of [
+    [-1, 0],
+    [1, 0],
+    [1, 1.5],
+    [3, '4'],
+    [2, null],
+    [2, Infinity],
+  ]) {
+    d.artwork = [{ id: 'range', frame, endFrame, mark: { path: stroke } }];
+    assert.throws(() => validate(d, icons), /주석의 시작/);
+  }
+});
