@@ -310,6 +310,15 @@ function syncSpans() {
   }
 }
 
+function updateQuickStep() {
+  if (doc.study?.kind !== 'quick' || !$('quickCount')) return;
+  const i = Math.floor(frame / 24),
+    e = tl.events[i];
+  $('quickCount').textContent = e.label;
+  $('backStep').disabled = i === 0;
+  $('aheadStep').disabled = i === tl.events.length - 1;
+  $('nextSplit').disabled = !tl.events.some((v, j) => j > i && v.type === 'split');
+}
 function seek(i) {
   if (manualCell) {
     manualCell = null;
@@ -321,6 +330,7 @@ function seek(i) {
   frame = Math.max(0, Math.min(tl.frames - 1, i));
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
+  updateQuickStep();
   if (isProjected() && $('boardMessage'))
     $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
   syncSpans();
@@ -489,6 +499,27 @@ function inspect() {
       fit();
     };
     $('boardMessage').textContent = tl.events[Math.floor(frame / 24)].message;
+    return;
+  }
+  if (doc.study?.kind === 'quick') {
+    p.innerHTML =
+      '<button id="quickFirst">처음</button><button id="backStep">이전 단계</button><button id="aheadStep">다음 단계</button><button id="nextSplit">다음 분할</button><button id="lastStep">정렬 결과</button><span id="quickCount" class="dim grow"></span>';
+    const go = (i) => {
+      play(false);
+      seek(i * 24 + 20);
+    };
+    $('quickFirst').onclick = () => {
+      play(false);
+      seek(0);
+    };
+    $('backStep').onclick = () => go(Math.max(0, Math.floor(frame / 24) - 1));
+    $('aheadStep').onclick = () => go(Math.min(tl.events.length - 1, Math.floor(frame / 24) + 1));
+    $('lastStep').onclick = () => go(tl.events.length - 1);
+    $('nextSplit').onclick = () => {
+      const next = tl.events.findIndex((v, i) => i > Math.floor(frame / 24) && v.type === 'split');
+      go(next < 0 ? tl.events.length - 1 : next);
+    };
+    updateQuickStep();
     return;
   }
   if (!n && doc.study) {
@@ -1149,9 +1180,11 @@ function stepPanel(p) {
   const { kind, input, right } = doc.study,
     mat = kind === 'matrix',
     seq = kind === 'sequence',
+    quick = kind === 'quick',
     sort = kind === 'sort';
-  const hint =
-    kind === 'heap'
+  const hint = quick
+    ? '−99부터 99까지 정수 1~10개를 쉼표나 공백으로 구분하세요. 같은 값도 넣을 수 있습니다.'
+    : kind === 'heap'
       ? '삽입 순서대로 정수 1~15개를 적으세요.'
       : mat
         ? '한 줄에 한 행씩 입력하세요. 최대 4×4, 정수 −99~99입니다.'
@@ -1180,7 +1213,29 @@ function stepPanel(p) {
     '</p><div class="stack">' +
     field('inputA', mat ? '행렬 A' : seq ? '참여자' : '입력', input, mat ? 3 : 2) +
     (mat || seq ? field('inputB', seq ? '메시지' : '행렬 B', right, seq ? 7 : 3) : '') +
-    '<button class="primary" id="recalc">입력 적용</button></div><h3>단계 선택</h3><div class="stack" id="stepList">' +
+    '<button class="primary" id="recalc">입력 적용</button></div>' +
+    (quick
+      ? '<div class="row spaced"><button id="quickMix" class="grow">섞기</button><button id="quickTies" class="grow">중복 예제</button></div><h3>칸 색상</h3><div class="grid" style="font-size:13px">' +
+        [
+          ['#b84914', '피벗'],
+          ['#255ab8', '비교할 값'],
+          ['#6948a3', '교환 상대'],
+          ['#007568', '확정'],
+        ]
+          .map(
+            ([c, t]) =>
+              '<span class="row"><i style="background:' +
+              c +
+              ';width:12px;height:12px;border-radius:3px"></i>' +
+              t +
+              '</span>',
+          )
+          .join('') +
+        '</div><p class="dim">[ ] 안은 0부터 시작하는 위치입니다. 같은 칸끼리는 교환 횟수에 넣지 않습니다.</p>'
+      : '') +
+    '<h3>단계 선택</h3><div class="stack" id="stepList" ' +
+    (quick ? 'style="max-height:36vh;overflow:auto;gap:4px;padding:3px"' : '') +
+    '>' +
     tl.events
       .map(
         (e, i) =>
@@ -1201,6 +1256,23 @@ function stepPanel(p) {
       )
       .join('') +
     '</div>';
+  if (quick) {
+    $('quickTies').onclick = () => {
+      $('inputA').value = '4, -2, 4, 1, 0, -2, 4';
+      $('recalc').click();
+    };
+    $('quickMix').onclick = () => {
+      const a = $('inputA')
+        .value.trim()
+        .split(/[,\s]+/);
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      $('inputA').value = a.join(', ');
+      $('recalc').click();
+    };
+  }
   $('recalc').onclick = () => {
     const input = $('inputA').value,
       right = $('inputB')?.value ?? '';
@@ -1223,6 +1295,17 @@ function stepPanel(p) {
   flagStep();
 }
 function flagStep() {
+  if (doc.study?.kind === 'quick' && $('stepList')) {
+    const list = $('stepList'),
+      next = list.children[Math.floor(frame / 24)];
+    if (!next || next.classList.contains('active')) return;
+    list.querySelector('.active')?.classList.remove('active');
+    next.classList.add('active');
+    const b = next.getBoundingClientRect(),
+      p = list.getBoundingClientRect();
+    if (b.top < p.top || b.bottom > p.bottom) list.scrollTop += b.top - p.top - list.clientHeight / 3;
+    return;
+  }
   if (doc.study && $('stepList'))
     for (const b of $('stepList').children)
       b.classList.toggle('active', Number(b.dataset.jump) === Math.floor(frame / 24));
@@ -2304,9 +2387,10 @@ $('template').onchange = (e) => {
     true,
   );
   play(
-    !['rngd', 'server', 'board3d', 'package3d'].includes(d.study?.kind) &&
+    !['rngd', 'server', 'board3d', 'package3d', 'quick'].includes(d.study?.kind) &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
+  if (d.study?.kind === 'quick') notify('재생을 누르거나 다음 분할로 이동해 피벗의 위치를 확인하세요.');
   if (['rngd', 'server', 'board3d', 'package3d'].includes(d.study?.kind))
     notify(
       isProjected()
@@ -2420,6 +2504,9 @@ if (['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)) {
         : '기판을 끌어 시점을 바꾸거나 재생을 눌러 경로를 확인하세요.'
       : '구조를 선택해 경로를 보거나 재생을 누르세요.',
   );
+} else if (doc.study?.kind === 'quick') {
+  play(false);
+  notify('재생을 누르거나 다음 분할로 이동해 피벗의 위치를 확인하세요.');
 } else if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
 $('project').sheetResize?.disconnect();
 $('project').sheetResize = new ResizeObserver(fit);

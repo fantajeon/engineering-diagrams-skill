@@ -1132,6 +1132,115 @@ function drawBoard(d, tl, animated, frame) {
   return out;
 }
 
+function quickTrace(a) {
+  const events = [],
+    fixed = new Set();
+  let comparisons = 0,
+    swaps = 0;
+  const range = (l, r) => (l === r ? `[${l}]` : `[${l}~${r}]`);
+  function sort(lo, hi, depth) {
+    if (lo > hi) return;
+    const pivot = a[hi];
+    let boundary = lo;
+    function record(type, label, message, scan = -1, swapWith = -1) {
+      const before = a.slice(),
+        swap = swapWith >= 0 && scan !== swapWith;
+      if (swap) {
+        [a[scan], a[swapWith]] = [a[swapWith], a[scan]];
+        swaps++;
+      }
+      events.push({
+        type,
+        label,
+        message,
+        lo,
+        hi,
+        depth,
+        pivot,
+        boundary,
+        scan,
+        swapWith,
+        swap,
+        before,
+        after: a.slice(),
+        fixed: [...fixed],
+        comparisons,
+        swaps,
+      });
+    }
+    if (lo === hi) {
+      fixed.add(lo);
+      record(
+        'single',
+        `한 칸 확정 · ${a[lo]}`,
+        `${range(lo, hi)}에 값이 하나만 남아 비교할 필요가 없습니다.`,
+      );
+      return;
+    }
+    record(
+      'pick',
+      `피벗 ${pivot} 선택`,
+      `${range(lo, hi)}의 마지막 칸 [${hi}]에 있는 값이 피벗입니다.`,
+    );
+    for (let j = lo; j < hi; j++) {
+      comparisons++;
+      const v = a[j],
+        left = v <= pivot,
+        op = v === pivot ? '=' : left ? '<' : '>';
+      const action = !left
+        ? '큰 값이므로 자리를 유지하고 다음 값을 봅니다.'
+        : j === boundary
+          ? '이미 왼쪽에 있으므로 왼쪽 구간을 한 칸 늘립니다.'
+          : `두 칸 [${j}], [${boundary}]의 값을 바꿔 왼쪽 구간을 늘립니다.`;
+      record(
+        'compare',
+        `${v} ${op} ${pivot} · ${left && j !== boundary ? '교환' : '유지'}`,
+        `${v} ${op} ${pivot}   ·   ${action}`,
+        j,
+        left ? boundary : -1,
+      );
+      if (left) boundary++;
+    }
+    record(
+      'place',
+      `피벗 ${pivot} 배치`,
+      boundary === hi
+        ? `피벗이 이미 최종 위치 [${hi}]에 있어 교환하지 않습니다.`
+        : `두 칸 [${hi}], [${boundary}]의 값을 바꿔 피벗의 자리를 정합니다.`,
+      hi,
+      boundary,
+    );
+    fixed.add(boundary);
+    const children = [
+      [lo, boundary - 1],
+      [boundary + 1, hi],
+    ].filter(([l, r]) => l <= r);
+    record(
+      'split',
+      `분할 · [${boundary}] 확정`,
+      `피벗 ${pivot}의 위치 [${boundary}] 확정   ·   다음 구간 ${children.map(([l, r]) => range(l, r)).join(' → ')}`,
+    );
+    sort(lo, boundary - 1, depth + 1);
+    sort(boundary + 1, hi, depth + 1);
+  }
+  sort(0, a.length - 1, 0);
+  events.push({
+    type: 'done',
+    label: '정렬 완료',
+    message: `오름차순 정렬 완료   ·   비교 ${comparisons}회   ·   교환 ${swaps}회`,
+    before: a.slice(),
+    after: a.slice(),
+    fixed: [...fixed],
+    lo: 0,
+    hi: a.length - 1,
+    depth: 0,
+    comparisons,
+    swaps,
+    swap: false,
+  });
+  return events;
+}
+
 export function trace(study) {
   if (study.kind === 'package3d') {
     packageSettings(study);
@@ -1157,6 +1266,11 @@ export function trace(study) {
     return tokens.map(Number);
   };
   const fmt = (x) => (x < 0 ? `(${x})` : String(x));
+  if (kind === 'quick') {
+    const a = nums(input, 99);
+    check(a.length >= 1 && a.length <= 10, '정수 1~10개를 입력하세요.');
+    return quickTrace(a);
+  }
   if (kind === 'heap') {
     const incoming = nums(input, 99),
       a = [];
@@ -1401,7 +1515,139 @@ function flowchart() {
 }
 const middle = (x, y, s, sz = 18, c = ink, w = 600, max = 900) =>
   text(x, y, s, sz, c, w, max, 'text-anchor="middle"');
+function drawQuick(e, index, count, animated, local) {
+  const n = e.before.length,
+    gap = Math.min(125, 906 / n),
+    w = gap - 12,
+    x = (j) => 520 + (j - (n - 1) / 2) * gap;
+  const { lo, hi, pivot, boundary, scan, swapWith, swap, type } = e;
+  const done = type === 'done',
+    split = type === 'split',
+    single = type === 'single',
+    compare = type === 'compare',
+    place = type === 'place';
+  const fixed = new Set(e.fixed),
+    blue = '#255ab8',
+    amber = '#b84914',
+    green = '#007568',
+    soft = '#edf2f6',
+    violet = '#6948a3';
+  const left = x(lo) - gap / 2 + 2,
+    right = x(hi) + gap / 2 - 2;
+  const tally = (xx, str) => text(xx, 148, str, 18, muted, 620, 135);
+  let graphic =
+    text(
+      55,
+      148,
+      done ? '모든 위치 확정' : `현재 구간  [${lo}${lo === hi ? '' : '~' + hi}]`,
+      21,
+      ink,
+      730,
+    ) +
+    (done ? '' : text(284, 148, `재귀 깊이 ${e.depth}`, 17, muted, 550)) +
+    tally(715, `비교 ${e.comparisons}회`) +
+    tally(866, `교환 ${e.swaps}회`);
+  if (!done) graphic += line(`M${left} 187v-12H${right}v12`, '#7292af', 2.5);
+  const stationary = [],
+    moving = [];
+  for (let j = 0; j < n; j++) {
+    const v = e.before[j],
+      isFixed = fixed.has(j),
+      isPivot = !single && !done && j === (split ? boundary : hi),
+      isScanned = compare && j === scan,
+      partner = swap && j === swapWith;
+    const color = isFixed
+      ? green
+      : isPivot
+        ? amber
+        : isScanned
+          ? blue
+          : partner
+            ? violet
+            : j < lo || j > hi
+              ? '#e9eef2'
+              : '#dce8f1';
+    const fg = isFixed || isPivot || isScanned || partner ? 'white' : j < lo || j > hi ? '#576c7d' : ink;
+    const cell = rect(x(j) - w / 2, 245, w, 58, color, 9) + middle(x(j), 285, v, 32, fg, 740, w - 8);
+    graphic += middle(x(j), 388, `[${j}]`, 16, muted, 520);
+    if (swap && (j === scan || partner)) {
+      const dx = x(j === scan ? swapWith : scan) - x(j);
+      const pos = (f) => {
+        const t = pose(f).progress;
+        const u = Math.max(0, Math.min(1, (t - 0.18) / 0.64));
+        return `${round(dx * u * u * (3 - 2 * u))} ${round((j === scan ? -1 : 1) * 65 * Math.sin((Math.PI * Math.min(1, Math.min(t, 1 - t) / 0.23)) / 2))}`;
+      };
+      const motion = animated
+        ? animate(
+            'translate',
+            Array.from({ length: 24 }, (_, i) => pos(i)),
+            count * 24,
+            index * 24,
+          )
+        : '';
+      moving.push(
+        `<g data-moving="${j}" transform="translate(${pos(animated ? 0 : local)})">${motion}${cell}</g>`,
+      );
+    } else stationary.push(cell);
+  }
+  graphic += stationary.join('') + moving.join('');
+  function bands(after) {
+    let result = '';
+    const band = (l, r, label, c, bg) => {
+      if (l > r) return;
+      const width = (r - l + 1) * gap - 7;
+      result +=
+        rect(x(l) - gap / 2 + 3.5, 405, width, 39, bg, 6) +
+        middle((x(l) + x(r)) / 2, 431, label, 17, c, 680, width - 7);
+    };
+    if (done || single) band(lo, hi, '확정', green, '#d7f2eb');
+    else if (split || (place && after)) {
+      band(lo, boundary - 1, `≤ ${pivot}`, blue, '#e1edff');
+      band(
+        boundary,
+        boundary,
+        split ? '확정' : '피벗',
+        split ? green : amber,
+        split ? '#d7f2eb' : '#ffead7',
+      );
+      band(boundary + 1, hi, `> ${pivot}`, violet, '#efe9fc');
+    } else {
+      const next = compare ? scan + Number(after) : place ? hi : lo;
+      const b = boundary + Number(compare && after && e.before[scan] <= pivot);
+      band(lo, b - 1, `≤ ${pivot}`, blue, '#e1edff');
+      band(b, next - 1, `> ${pivot}`, violet, '#efe9fc');
+      band(next, hi - 1, '미분류', muted, soft);
+      band(hi, hi, '피벗', amber, '#ffead7');
+    }
+    return result;
+  }
+  if (animated && (compare || place)) {
+    const flip = (showAfter) =>
+      animate(
+        'opacity',
+        Array.from({ length: 24 }, (_, i) => Number(i >= 18 === showAfter)),
+        count * 24,
+        index * 24,
+      );
+    graphic += `<g>${flip(false)}${bands(false)}</g><g opacity="0">${flip(true)}${bands(true)}</g>`;
+  } else graphic += bands(local >= 18);
+  const foot = done
+    ? `결과   [ ${e.after.join(', ')} ]`
+    : single
+      ? '청록색은 더 이상 움직이지 않는 값입니다.'
+      : split
+        ? '피벗은 제외하고 남은 구간을 왼쪽부터 정렬합니다.'
+        : `피벗 ${pivot}   ·   왼쪽은 ${pivot} 이하, 오른쪽은 ${pivot} 초과`;
+  return {
+    graphic,
+    explain:
+      middle(520, 507, e.message, 21, ink, 680, 908) +
+      middle(520, 544, foot, 18, done ? green : muted, 550, 910),
+  };
+}
+
 function eventDrawing(kind, e, index, count, animated, local) {
+  if (kind === 'quick') return drawQuick(e, index, count, animated, local);
   const blue = colors.blue,
     teal = colors.teal,
     orange = colors.orange,
@@ -2177,6 +2423,12 @@ export const examples = {
     'sequence',
     '개발자, 코드 저장소, CI, 운영자',
     '1>2: 변경 제출\n2>3: 테스트 요청\n3>2: 통과 보고\n2>4: 승인 요청\n4>2: 배포 승인\n2>1: 완료 통지',
+  ),
+  '퀵 정렬': lesson(
+    '퀵 정렬  /  Quicksort',
+    '마지막 값을 피벗으로 삼아 배열을 둘로 나누고, 각 구간에 같은 방법을 반복합니다.',
+    'quick',
+    '7, 2, 8, 1, 6, 3, 5',
   ),
   '버블 정렬': lesson(
     '버블 정렬',

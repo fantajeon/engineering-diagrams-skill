@@ -530,3 +530,62 @@ test('CoWoS-S validates view, layer and capacity controls', () => {
   }))
     assert.throws(() => validate({ ...d, study: { ...d.study, [k]: v } }, icons), /패키지 설정/);
 });
+test('quicksort partitions never cross a fixed pivot, including repeated and signed keys', () => {
+  const check = (a) => {
+    const events = trace({ kind: 'quick', input: a.join(',') }),
+      sorted = [...a].sort((x, y) => x - y);
+    let prev = a,
+      comparisons = 0,
+      swaps = 0;
+    for (const e of events) {
+      assert.deepEqual(e.before, prev);
+      const expected = prev.slice();
+      if (e.type === 'compare') {
+        comparisons++;
+        assert.equal(e.pivot, e.before[e.hi]);
+        assert.ok(e.before.slice(e.lo, e.boundary).every((x) => x <= e.pivot));
+        assert.ok(e.before.slice(e.boundary, e.scan).every((x) => x > e.pivot));
+      }
+      if (e.swap) {
+        assert.notEqual(e.scan, e.swapWith);
+        swaps++;
+        [expected[e.swapWith], expected[e.scan]] = [expected[e.scan], expected[e.swapWith]];
+      }
+      assert.deepEqual(e.after, expected);
+      for (const i of e.fixed) assert.equal(e.after[i], sorted[i]);
+      if (e.type === 'split') {
+        assert.equal(e.after[e.boundary], e.pivot);
+        assert.ok(e.after.slice(e.lo, e.boundary).every((x) => x <= e.pivot));
+        assert.ok(e.after.slice(e.boundary + 1, e.hi + 1).every((x) => x > e.pivot));
+      }
+      prev = e.after;
+    }
+    const last = events.at(-1);
+    assert.deepEqual(last.after, sorted);
+    assert.equal(last.fixed.length, a.length);
+    assert.equal(last.comparisons, comparisons);
+    assert.equal(last.swaps, swaps);
+  };
+  for (let n = 1; n <= 5; n++)
+    for (let i = 0; i < 3 ** n; i++)
+      check(Array.from({ length: n }, (_, j) => (Math.floor(i / 3 ** j) % 3) - 1));
+  check([99, 0, 2, 3, -99, 3, 2, 1, 77, 6]);
+  check([9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+});
+test('quicksort example, input limits and frame-specific SVG', () => {
+  const d = examples['퀵 정렬'],
+    steps = trace(d.study);
+  assert.deepEqual(steps.find((e) => e.type === 'split').after, [2, 1, 3, 5, 6, 8, 7]);
+  assert.deepEqual(steps.at(-1).after, [1, 2, 3, 5, 6, 7, 8]);
+  assert.equal(steps.at(-1).comparisons, 11);
+  assert.equal(steps.at(-1).swaps, 6);
+  assert.equal(timeline(d).frames, 24 * steps.length);
+  for (const input of ['', '3.4', '0,100', '-100', '1 2 3 4 5 6 7 8 9 10 11', '1 x'])
+    assert.throws(() => trace({ kind: 'quick', input }));
+  const v = (f) => render(d, icons, license, false, null, f);
+  assert.match(v(0), /피벗 5/);
+  assert.match(v(7 * 24 + 11), /data-moving="6"/);
+  assert.match(v(8 * 24), /분할|다음 구간/);
+  assert.match(v(null), /오름차순 정렬 완료/);
+  assert.match(render(d, icons, license, true), /<animateTransform/);
+});
