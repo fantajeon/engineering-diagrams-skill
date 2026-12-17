@@ -7,6 +7,11 @@ description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·
 
 Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built-ins. No build dependencies or runtime network. Reply in the user's language.
 
+## Keep one working file
+
+- Update the existing HTML in place. For Signal Sheet use the same Signal-Sheet.html path throughout. Do not deliver new HTML files for features, examples, reviews or revisions unless the user asks for separate files. Keep examples in the editor. Build any temporary checks outside the deliverables folder.
+- Reuse the open editor tab. Check its live review data, unsaved changes and active edits before changing the file. Preserve the current drawing, notes, artwork, personal library and frame ranges. Do not reload, navigate, replace the document or open a second working tab to show a revision. If a change to the file needs a refresh, leave that choice to the user. Saving a file does not update code already running in a tab.
+
 ## Personal components
 
 - Run `node "$SKILL/scripts/build.mjs" personal` to see the local directory and names. Prefer an explicit `--library /path/to/folder`, then `SIGNAL_LIBRARY`, then project-local `./signal-library/`. An Aside account install falls back to the account's `signal-library/` outside the installed skill. Keep the user's files out of the skill and Git. Do not replace them on update.
@@ -46,7 +51,7 @@ For binary timing use rows like `{"id":"s0","name":"CLK","bits":"01010101","x":5
 - Default explanatory beat grid: 120 BPM at 12 fps, six frames per beat. Each stage gets one bar. Pose to pose: anticipate f0–2, depart f3, reach the destination on f18, settle through f23. The renderer samples intermediate positions and delays trailing dots by 1–3 frames. Keep the stages distinct; same-step edges run together.
 - Apply the 12 animation principles to the signal, never the underlying measurements: inverse-axis squash/stretch, reverse pull for anticipation, staging via active path contrast, key poses with generated in-betweens, follow-through trails, smoothstep slow-in/out, arcs at bends, secondary arrival ring, beat timing, exaggerated peak stretch, fixed solid geometry and consistent readable silhouettes for appeal. Straight wires stay straight. Timing diagrams use a linear playhead over fixed samples, not eased data.
 - Run `node "$SKILL/scripts/build.mjs" project.json /output/name` or replace the input with `demo` or a listed template. Deliver `.html`, `.svg` (static by default) and `.motion.svg` (declarative SMIL for compatible browsers). The SVGs omit scripts, controls and review notes. Only explicitly applied artwork is included; photos remain embedded raster images. The HTML contains the full editor and library. Tabler's MIT notice travels with both formats.
-- Open the actual files in a browser. Check at fit and 2× for clipped labels, crossed routes, duplicate meanings, and hidden layers. Scrub f2, f11, f18, f23 and the next start. Check both endpoints, only the active paths, and no stale dots. Test at least one edit, HTML save/reopen and both SVGs. Verify the initial and worst frames visually. Do not report checks you did not perform.
+- Verify the working document in its existing browser tab when available. Check at fit and 2× for clipped labels, crossed routes, duplicate meanings, and hidden layers. Scrub f2, f11, f18, f23 and the next start. Check both endpoints, only the active paths, and no stale dots. Test edits, save/reopen and both SVGs on a disposable copy when necessary, never on unsaved user work. Verify the initial and worst frames visually. Do not report checks you did not perform.
 
 ## Review and apply
 
