@@ -15,7 +15,7 @@ const { icons, license } = JSON.parse(
 );
 const demo = examples['가속기 데이터 경로'];
 test('offline library and component symbols', () => {
-  assert.equal(Object.keys(parts).length, 24);
+  assert.equal(Object.keys(parts).length, 32);
   assert.equal(Object.keys(icons).length, 6991);
   for (const [, k] of Object.values(parts)) assert.ok(icons[k], k);
   for (const s of Object.values(icons))
@@ -29,7 +29,9 @@ test('static vector exports omit editor and motion; SMIL carries no script', () 
     assert.doesNotMatch(still, /<animate|<script|data-pin|undefined|NaN/);
     assert.doesNotMatch(motion, /<script|<image|<foreignObject|NaN|undefined/);
     assert.match(still, /Paweł Kuna/);
-    if (d.nodes.length) assert.match(motion, /<animateTransform/);
+    if (d.edges.length || d.nodes.some((n) => n.bits)) assert.match(motion, /<animateTransform/);
+    if (d.nodes.length && !d.edges.length && !d.nodes.some((n) => n.bits))
+      assert.doesNotMatch(motion, /<animate/);
   }
 });
 test('two simultaneous paths, one bar; hidden endpoints remove paths', () => {
@@ -109,7 +111,7 @@ test('each stock component has a distinct silhouette', () => {
       license,
     ),
   );
-  assert.equal(new Set(drawings).size, 24);
+  assert.equal(new Set(drawings).size, Object.keys(parts).length);
   for (const s of drawings) assert.doesNotMatch(s, /NaN|undefined|stroke="[0-9.]|stroke-width="#/);
 });
 import { trace } from '../skills/engineering-diagrams/kit/diagram.mjs';
@@ -424,4 +426,37 @@ test('RNGD detail isolates the source PE and keeps sixteen slices on frames 72 t
   assert.match(motion, /dur="10s"/);
   assert.match(motion, /<animateTransform/);
   assert.doesNotMatch(motion, /<script|<image|undefined|NaN/);
+});
+test('server assembly counts the installed parts separately from the display board', () => {
+  const d = examples['가속기 서버 · 내부 구조'];
+  const v = (f) => render(d, icons, license, false, null, f);
+  assert.equal(timeline(d).frames, 120);
+  for (const f of [0, 24, 48, 72, 95]) {
+    const img = v(f);
+    assert.equal(img.match(/data-card="[1-8]"/g).length, 8);
+    assert.equal(img.match(/data-fan="[1-4]"/g).length, 4);
+    assert.equal(img.match(/data-sink="true"/g).length, 2);
+    assert.doesNotMatch(img, /id="server-pcb"/);
+  }
+  for (const f of [96, 119]) {
+    const img = v(f);
+    assert.match(img, /id="server-pcb"/);
+    assert.doesNotMatch(img, /data-card=|id="server-assembly"/);
+  }
+  const motion = render(d, icons, license, true);
+  assert.equal(motion.match(/type="rotate"/g).length, 4);
+  assert.match(motion, /dur="10s"/);
+});
+test('server symbols can be placed individually in a diagram and exported without raster data', () => {
+  const d = structuredClone(examples['서버 부품 · 자유 배치']);
+  assert.deepEqual(
+    d.nodes.map((n) => n.type),
+    ['chassis', 'accelerator', 'pcb', 'fan', 'heatsink', 'dimm', 'psu', 'mainboard'],
+  );
+  validate(d, icons);
+  d.nodes[3].x += 30;
+  const v = render(d, icons, license);
+  assert.equal(v.match(/data-item=/g).length, 8);
+  assert.match(v, /translate\(986 226\)/);
+  assert.doesNotMatch(v, /<image|NaN|undefined|<script/);
 });

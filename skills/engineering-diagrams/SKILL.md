@@ -1,6 +1,6 @@
 ---
 name: "engineering-diagrams"
-description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, RNGD 칩 내부망 아이콘 도면, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
+description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, RNGD 칩 내부망, 가속기 서버 조립도·냉각 팬·기판 아이콘, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
 ---
 
 # Engineering diagrams
@@ -30,6 +30,11 @@ Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built
 ```
 
 For binary timing use rows like `{"id":"s0","name":"CLK","bits":"01010101","x":520,"y":160,"color":"blue"}`. Give every row the same x and bit count, 1 to 64, y spaced by 104. Specify the real interval per cell in the subtitle if known. Do not interpolate edges. Colors: `blue teal violet orange slate rose`. Keep names short. The editor supports moving, connecting, ordering layers, hiding, locking and annotating; save work as HTML before closing. Presentation mode hides editor pins.
+
+## Server hardware
+
+- Choose 가속기 서버 · 내부 구조 to explore the illustrated server. Select a red card, fan, heat sink or motherboard, or choose 별도 전시 기판. The five views use 24 frames each at 12 fps. Rotation is illustrative. The two banks of four cards are separate from the exhibit board. Position numbers do not identify hardware slots. Do not infer an accelerator model, electrical pinout or memory capacity from the photograph.
+- Choose 서버 부품 · 자유 배치 or 서버 부품 8종 배치하기 to arrange independent parts. In any freeform project search 서버 under 부품. Use types chassis, accelerator, pcb, fan, heatsink, dimm, psu and mainboard. Keep visible counts and geometry specific to the supplied equipment. Distinguish illustrative traces and contacts from measured hardware.
 
 ## Chip interconnects
 

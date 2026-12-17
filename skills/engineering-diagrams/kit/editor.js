@@ -352,7 +352,7 @@ function tick(t) {
       seek((frame + delta) % tl.frames);
     }
   }
-  requestAnimationFrame(tick);
+  if (document.getElementById('project').sheetTick === tick) requestAnimationFrame(tick);
 }
 function paint(view) {
   $('reviewData').textContent = safeJSON(reviewPacket());
@@ -856,7 +856,35 @@ function probeMath(p) {
   }
 }
 
+function showServerPart(i) {
+  play(false);
+  seek(i * 24 + 11);
+  notify(tl.events[i].message);
+}
 function stepPanel(p) {
+  if (doc.study.kind === 'server') {
+    p.innerHTML =
+      '<h3>서버 내부 탐색</h3><div class="stack" id="stepList">' +
+      tl.events
+        .map(
+          (e, i) =>
+            `<button data-jump="${i}" style="justify-content:flex-start;padding:8px"><svg width="45" height="32" viewBox="-4 -4 120 80">${emblem(e.part, colors[serverParts[e.part][2]])}</svg>${esc(e.label)}</button>`,
+        )
+        .join('') +
+      '</div><p class="dim">그림에서 카드나 팬을 선택하면 해당 부품이 강조됩니다. 기판 확대도를 누르면 전체로 돌아갑니다.</p><h3>다른 도면에 사용</h3><button class="wide" id="arrangeServer">서버 부품 8종 배치하기</button><p class="dim">자유 배치 도면에서 각 부품을 옮기거나 추가할 수 있습니다. 이전 화면은 실행 취소로 복원합니다.</p><small>사진에서 확인되지 않는 모델명, 슬롯 번호, 용량은 표시하지 않았습니다.</small>';
+    $('stepList').onclick = (e) => {
+      const b = e.target.closest('[data-jump]');
+      if (b) showServerPart(Number(b.dataset.jump));
+    };
+    $('arrangeServer').onclick = () => {
+      $('template').value = '서버 부품 · 자유 배치';
+      $('template').dispatchEvent(new Event('change'));
+      $('partQ').value = '서버';
+      $('partQ').dispatchEvent(new Event('input'));
+    };
+    flagStep();
+    return;
+  }
   if (doc.study.kind === 'rngd') {
     p.innerHTML =
       '<h3>RNGD · 구조 탐색</h3><div class="stack" id="stepList">' +
@@ -986,7 +1014,7 @@ function flagStep() {
 function panel() {
   const p = $('panel');
   $('tabs').innerHTML = [
-    doc.study?.kind === 'rngd' ? '구조' : doc.study ? '입력' : '부품',
+    ['rngd', 'server'].includes(doc.study?.kind) ? '구조' : doc.study ? '입력' : '부품',
     '아이콘',
     '레이어',
     '주석',
@@ -1017,11 +1045,11 @@ function panel() {
       '<input id="partQ" class="wide" placeholder="부품 검색" aria-label="부품 검색"><div id="items"></div>';
     const search = () => {
       $('items').innerHTML =
-        ['연산 및 메모리', '서비스 및 네트워크', '전원 및 신호']
+        ['연산 및 메모리', '서비스 및 네트워크', '전원 및 신호', '서버 하드웨어']
           .map((g, j) => {
             const matching = Object.entries(parts).filter(
               ([k, v], i) =>
-                Math.floor(i / 9) === j &&
+                (Object.hasOwn(serverParts, k) ? 3 : Math.floor(i / 9)) === j &&
                 [k, ...v].join(' ').toLowerCase().includes($('partQ').value.toLowerCase()),
             );
             return !matching.length
@@ -1902,6 +1930,11 @@ $('paper').onpointerdown = (e) => {
   if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (doc.study?.kind === 'server') {
+    const target = e.target.closest('[data-view]');
+    if (target) showServerPart(Number(target.dataset.view));
+    return;
+  }
   if (doc.study?.kind === 'rngd' && doc.layers.some((l) => l.id === 'diagram' && l.show)) {
     const inZoom = Math.floor(frame / 24) === 3;
     if (p.y < 165 || p.y > (inZoom ? 840 : 730) || p.x < 46 || p.x > 1396) return;
@@ -2025,8 +2058,11 @@ $('template').onchange = (e) => {
     '예제를 열었습니다. 실행 취소로 이전 도면을 복원할 수 있습니다.',
     true,
   );
-  play(d.study?.kind !== 'rngd' && !matchMedia('(prefers-reduced-motion: reduce)').matches);
-  if (d.study?.kind === 'rngd') notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
+  play(
+    !['rngd', 'server'].includes(d.study?.kind) &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  if (['rngd', 'server'].includes(d.study?.kind)) notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
 };
 $('logo').innerHTML = glyph('route-2', 26);
 $('logo').style.cssText = 'color:#00796f;display:flex';
@@ -2123,9 +2159,12 @@ window.onbeforeunload = (e) => {
 };
 validate(doc, icons);
 refresh();
-if (doc.study?.kind === 'rngd') {
+if (['rngd', 'server'].includes(doc.study?.kind)) {
   play(false);
   notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
 } else if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
-new ResizeObserver(fit).observe($('workspace'));
+$('project').sheetResize?.disconnect();
+$('project').sheetResize = new ResizeObserver(fit);
+$('project').sheetResize.observe($('workspace'));
+$('project').sheetTick = tick;
 requestAnimationFrame(tick);

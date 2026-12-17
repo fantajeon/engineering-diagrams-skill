@@ -8,6 +8,417 @@ export const colors = {
   slate: '#435470',
   rose: '#b53258',
 };
+export const serverParts = {
+  chassis: ['서버 섀시', 'server-2', 'slate', 'hardware', '서버 본체 랙 chassis enclosure'],
+  accelerator: ['가속기 카드', 'gpu', 'rose', 'hardware', '서버 NPU AI 가속 보드 accelerator PCIe'],
+  pcb: ['가속기 기판', 'circuit-resistor', 'teal', 'hardware', '서버 PCB 인쇄 회로 기판 칩 패키지'],
+  fan: ['냉각 팬', 'propeller', 'blue', 'hardware', '서버 쿨러 냉각 팬 fan'],
+  heatsink: ['방열판', 'stack', 'slate', 'hardware', '서버 냉각 히트싱크 heatsink'],
+  dimm: ['메모리 모듈', 'device-sd-card', 'teal', 'hardware', '서버 DIMM DRAM RAM 슬롯 메모리'],
+  psu: ['전원 모듈', 'plug', 'slate', 'hardware', '서버 전원 공급 PSU power'],
+  mainboard: ['메인보드', 'layout-board', 'teal', 'hardware', '서버 모기판 보드 motherboard'],
+};
+const steel = '#95a9b7',
+  silver = '#d5e0e7',
+  graphite = '#23384a',
+  coal = '#102431',
+  cardRed = '#c32b38',
+  copper = '#efba54';
+const circleAt = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const at = (x, y, s, body) => `<g transform="translate(${x} ${y}) scale(${s})">${body}</g>`;
+function fanFace(c, spin = '') {
+  const rotor = repeat(
+    7,
+    (j) =>
+      `<path transform="rotate(${(360 * j) / 7})" d="M-3 -7Q-15 -18 -11 -26Q-6 -31 4 -29Q-2 -22 4 -9Z" fill="${c}"/>`,
+  );
+  return (
+    rect(-36, -36, 72, 72, graphite, 6) +
+    circleAt(0, 0, 33, coal) +
+    `<g>${spin}${rotor}</g>` +
+    circleAt(0, 0, 11, coal) +
+    circleAt(0, 0, 8, silver) +
+    circleAt(0, 0, 3, steel) +
+    repeat(4, (i) => circleAt(i % 2 ? 31 : -31, i < 2 ? -31 : 31, 2, silver))
+  );
+}
+function bareBoard(c) {
+  const pad = (x, y) => circleAt(x, y, 2.45, copper) + circleAt(x, y, 1.25, coal);
+  const traces = repeat(9, (i) =>
+    line(
+      `M${12 + i * 3} 51v-${4 + (i % 4)}l${3 + i} -${3 + i}V${14 + (i % 4)}M${65 + i * 3} 41v${3 + (i % 4)}l5 5H${100 - (i % 3)}`,
+      '#66c3ae',
+      0.72,
+    ),
+  );
+  return (
+    rect(5, 7, 103, 53, c, 3) +
+    rect(6, 59, 41, 5, c) +
+    rect(50, 59, 23, 5, c) +
+    repeat(21, (i) => rect(8 + 3 * i + (i > 12 ? 4 : 0), 59, 2, 6, copper)) +
+    traces +
+    repeat(4, (i) => pad(i % 2 ? 103 : 10, i < 2 ? 12 : 55)) +
+    repeat(2, (i) => rect(14, 17 + i * 18, 12, 15, coal, 1) + rect(81, 14 + i * 17, 12, 15, coal, 1)) +
+    repeat(5, (i) => rect(97, 18 + i * 5, 8, 3, silver, 0.5)) +
+    rect(32, 12, 44, 40, coal, 2) +
+    rect(35, 15, 38, 34, silver, 2) +
+    rect(39, 19, 30, 26, '#b28449', 1) +
+    rect(41, 21, 26, 22, graphite, 1) +
+    rect(45, 24, 18, 16, '#62baa9', 1) +
+    line('M46 38L59 25h3L49 38Z', '#a1e2ce', 1.2) +
+    repeat(6, (i) => rect(78 + i * 4, 53, 2, 4, copper))
+  );
+}
+function hardwareIcon(k, c) {
+  switch (k) {
+    case 'fan':
+      return at(56, 36, 0.96, fanFace(c));
+    case 'pcb':
+      return bareBoard(c);
+    case 'chassis':
+      return (
+        rect(2, 3, 108, 66, graphite, 5) +
+        rect(6, 7, 100, 58, coal, 3) +
+        rect(8, 8, 10, 56, steel, 1) +
+        repeat(8, (i) => rect(21, 9 + (i % 4) * 6 + (i > 3 ? 31 : 0), 47, 5, cardRed, 1)) +
+        repeat(2, (i) => at(84, 22 + i * 28, 0.36, fanFace(silver))) +
+        rect(99, 8, 7, 56, c, 1) +
+        line('M9 36H66', copper, 2)
+      );
+    case 'accelerator':
+      return (
+        rect(5, 19, 101, 38, coal, 3) +
+        rect(6, 16, 99, 35, c, 3) +
+        rect(9, 14, 93, 3, '#fe8980', 1) +
+        rect(3, 7, 5, 57, steel, 1) +
+        rect(1, 7, 16, 4, steel, 1) +
+        repeat(18, (i) => rect(16 + i * 3 + (i > 9 ? 4 : 0), 57, 2.4, 6, copper)) +
+        repeat(4, (i) => line(`M${19 + i * 6} 26l-4 15`, '#ffb9aa', 2)) +
+        rect(74, 24, 21, 18, coal, 2) +
+        repeat(4, (i) => rect(78 + (i % 2) * 7, 27 + Math.floor(i / 2) * 7, 5, 5, '#fff', 1))
+      );
+    case 'heatsink':
+      return (
+        rect(11, 17, 90, 45, graphite, 3) +
+        repeat(13, (i) => rect(13 + i * 6.7, 10, 4, 47, i % 2 ? steel : silver, 1)) +
+        rect(9, 55, 94, 8, c, 2) +
+        rect(18, 63, 76, 4, '#c9844e', 1) +
+        repeat(2, (i) => line(`M${30 + i * 36} 48V14a8 8 0 0 1 16 0v34`, '#e99e61', 4))
+      );
+    case 'dimm':
+      return (
+        rect(3, 16, 106, 39, c, 3) +
+        repeat(8, (i) => rect(7 + i * 12.5, 22, 10, 22, coal, 1) + rect(8 + i * 12.5, 25, 6, 2, steel)) +
+        repeat(30, (i) => rect(7 + 3.25 * i + (i > 16 ? 3 : 0), 52, 2, 6, copper)) +
+        rect(0, 29, 6, 8, 'white') +
+        rect(106, 29, 6, 8, 'white')
+      );
+    case 'psu':
+      return (
+        rect(5, 9, 102, 54, c, 4) +
+        rect(9, 13, 94, 46, coal, 2) +
+        at(33, 36, 0.6, fanFace(silver)) +
+        rect(60, 22, 36, 26, steel, 3) +
+        rect(63, 25, 30, 20, coal, 3) +
+        repeat(3, (i) => rect(69 + i * 8, i === 1 ? 28 : 33, 3, 8, silver, 1)) +
+        circleAt(94, 53, 3, '#83e8ae')
+      );
+    case 'mainboard':
+      return (
+        rect(13, 2, 86, 68, c, 3) +
+        rect(17, 6, 10, 57, silver, 1) +
+        rect(34, 8, 31, 31, coal, 2) +
+        rect(38, 12, 23, 23, silver, 2) +
+        rect(41, 15, 17, 17, steel, 1) +
+        repeat(4, (i) => rect(70 + 6 * i, 8, 4, 32, i % 2 ? coal : copper, 1)) +
+        repeat(3, (i) => rect(34, 45 + i * 7, 54 - i * 7, 4, i === 1 ? 'white' : coal, 1)) +
+        circleAt(87, 59, 5, copper)
+      );
+    default:
+      throw Error('서버 부품 이름을 확인하세요.');
+  }
+}
+const serverViews = [
+  {
+    label: '서버 전체',
+    message:
+      '덮개를 연 서버입니다. 빨간 가속기 카드가 중앙 기판을 사이에 두고 위아래 네 장씩 놓여 있습니다.',
+    part: 'chassis',
+  },
+  {
+    label: '가속기 카드',
+    message: '카드의 위치를 구분하려고 위쪽에 1~4번, 아래쪽에 5~8번을 붙였습니다.',
+    part: 'accelerator',
+  },
+  {
+    label: '팬과 방열판',
+    message: '사진에서 보이는 큰 팬 네 개와 금속 방열판 두 개를 표시했습니다. 회전은 설명용입니다.',
+    part: 'fan',
+  },
+  {
+    label: '메인보드와 메모리',
+    message: '카드 사이로 녹색 메인보드와 나란히 꽂힌 메모리 모듈이 보입니다.',
+    part: 'mainboard',
+  },
+  {
+    label: '별도 전시 기판',
+    message: '세 번째 사진의 받침대 위 기판입니다. 서버 안에 장착된 여덟 장과는 따로 표시했습니다.',
+    part: 'pcb',
+  },
+];
+function serverDrawing(d, tl, animated, frame) {
+  const view = frame == null ? 0 : Math.floor(frame / 24),
+    show = (id) => d.layers.some((l) => l.id === id && l.show);
+  const green = '#006e61',
+    gray = '#4e6477';
+  const box = (x, y, w, h, c, sw = 3) =>
+    rect(x, y, w, h, 'none', 7, `stroke="${c}" stroke-width="${sw}"`);
+  const bolt = (x, y) => circleAt(x, y, 4, steel) + circleAt(x, y, 2, graphite);
+  function group(i, str) {
+    const n = tl.events.length,
+      times = [0],
+      states = [i ? 'none' : 'inline'];
+    if (i) {
+      times.push(i / n);
+      states.push('inline');
+    }
+    if (i < n - 1) {
+      times.push((i + 1) / n);
+      states.push('none');
+    }
+    const gate = animated
+      ? `<animate attributeName="display" values="${states.join(';')}" keyTimes="${times.join(';')}" dur="${tl.frames / 12}s" calcMode="discrete" repeatCount="indefinite"/>`
+      : '';
+    return `<g data-stage="${i}" display="${animated && i ? 'none' : 'inline'}">${gate}${str}</g>`;
+  }
+  const part = (id, index, str) =>
+    `<g data-hardware="${id}" data-view="${index}" cursor="pointer"><title>${serverParts[id][0]}</title>${str}</g>`;
+  const label = (x, y, s, c = graphite) => text(x, y, s, 21, c, 700);
+  const spin = animated
+    ? animate(
+        'rotate',
+        Array.from({ length: tl.frames }, (_, i) => i * 6),
+        tl.frames,
+      )
+    : '';
+  const cardY = (i) => 193 + 54 * (i % 4) + (i >= 4 ? 332 : 0);
+  function card(i) {
+    const y = cardY(i);
+    return (
+      `<g data-card="${i + 1}">` +
+      rect(193, y, 386, 52, '#080f19', 3) +
+      rect(201, y + 3, 371, 45, '#8f1525', 3) +
+      rect(202, y + 4, 369, 40, cardRed, 3) +
+      line(`M205 ${y + 5}H568`, '#fd7e71', 2) +
+      line(`M205 ${y + 49}H566`, copper, 1.5) +
+      rect(202, y + 7, 6, 34, steel, 1) +
+      repeat(4, (j) => line(`M${231 + 7 * j} ${y + 15}l-5 17`, '#ffb1a8', 2)) +
+      text(267, y + 31, 'ACCELERATOR', 15, '#fff5ef', 650) +
+      middle(541, y + 33, '0' + (i + 1), 23, 'white', 730) +
+      line(`M574 ${y + 16}h9v20h-9`, steel, 4) +
+      '</g>'
+    );
+  }
+  function sink(y) {
+    return (
+      `<g data-sink="true">` +
+      rect(592, y, 139, 131, '#0d1923', 5) +
+      repeat(25, (i) => rect(596 + i * 5.3, y + 4, 2.6, 123, '#637788', 1)) +
+      rect(607, y + 9, 110, 111, '#a6bac7', 5) +
+      rect(610, y + 11, 104, 102, '#d6dfe4', 4) +
+      repeat(10, (i) => bolt(624 + (i % 5) * 19, y + (i < 5 ? 26 : 98))) +
+      circleAt(662, y + 61, 10, steel) +
+      bolt(662, y + 61) +
+      line(`M615 ${y + 37}v47`, '#f9ffff', 2) +
+      '</g>'
+    );
+  }
+  const shell =
+    `<path d="M52 183L82 160H972L995 182V753L964 774H52Z" fill="#647988"/>` +
+    rect(54, 179, 937, 576, silver, 5) +
+    rect(62, 187, 920, 560, coal, 3) +
+    repeat(16, (i) => bolt(78 + i * 59, 183) + bolt(78 + i * 59, 751)) +
+    rect(60, 196, 11, 541, steel, 2) +
+    rect(894, 190, 83, 553, '#b3c3cc', 4) +
+    repeat(
+      6,
+      (i) =>
+        circleAt(917 + (i % 2) * 36, 247 + Math.floor(i / 2) * 200, 12, steel) +
+        circleAt(917 + (i % 2) * 36, 247 + Math.floor(i / 2) * 200, 8, silver),
+    ) +
+    repeat(8, (i) => {
+      const y = cardY(i);
+      return (
+        rect(133, y, 61, 50, '#8496a5', 2) +
+        repeat(7, (j) => line(`M140 ${y + 6 + j * 6}h46`, coal, 3)) +
+        bolt(194, y + 24)
+      );
+    }) +
+    rect(75, 399, 118, 132, graphite, 4) +
+    repeat(
+      4,
+      (i) => rect(85 + i * 25, 427, 17, 23, silver, 2) + rect(87 + i * 25, 436, 13, 13, coal, 1),
+    ) +
+    repeat(3, (i) => rect(89 + i * 33, 473, 22, 12, steel, 1));
+  const psus = repeat(4, (i) => {
+    const y = 194 + (i % 2) * 107 + (i >= 2 ? 332 : 0);
+    return (
+      rect(74, y, 55, 102, steel, 3) +
+      at(101.5, y + 28, 0.69, fanFace('#acbbc6')) +
+      rect(81, y + 60, 40, 32, coal, 3) +
+      repeat(3, (j) => rect(89 + j * 10, y + (j === 1 ? 65 : 72), 4, 11, silver, 1)) +
+      circleAt(118, y + 96, 2.7, '#65f0ba')
+    );
+  });
+  const main =
+    rect(195, 190, 550, 554, '#115747', 3) +
+    repeat(9, (i) => line(`M201 ${421 + i * 10}h${120 + i * 6}l25 -25h286`, '#398476', 1.6)) +
+    repeat(
+      3,
+      (i) =>
+        rect(210, 416 + i * 36, 144, 25, coal, 2) +
+        rect(226, 419 + i * 36, 103, 3, copper, 1) +
+        rect(354, 421 + i * 36, 19, 16, steel, 2),
+    ) +
+    repeat(2, (i) => line(`M285 ${429 + i * 33}c106 3 95 55 210 22`, coal, 9));
+  const dimms = repeat(8, (i) => {
+    const y = 405 + i * 16;
+    return (
+      rect(450, y, 280, 12, coal, 2) +
+      rect(455, y + 2, 270, 5, i % 2 ? '#345886' : '#588b91', 1) +
+      rect(451, y, 7, 11, silver, 1) +
+      rect(722, y, 7, 11, silver, 1)
+    );
+  });
+  const blades = repeat(4, (i) => {
+    const y = 260 + 138 * i;
+    return (
+      `<g data-fan="${i + 1}">` +
+      at(804, y, 1.82, fanFace('#85a6bc', spin)) +
+      rect(870, y - 65, 16, 130, steel, 2) +
+      rect(872, y - 20, 12, 39, '#fbcd61', 2) +
+      '</g>'
+    );
+  });
+  const assembly =
+    part('chassis', 0, shell) +
+    part('mainboard', 3, main) +
+    part('dimm', 3, dimms) +
+    part('psu', 0, psus) +
+    part('accelerator', 1, repeat(8, card)) +
+    part('heatsink', 2, sink(234) + sink(567)) +
+    part('fan', 2, blades);
+  const highlight = [
+    '',
+    box(196, 188, 383, 220, '#ffb2a2', 4) + box(196, 520, 383, 220, '#ffb2a2', 4),
+    box(737, 191, 151, 550, '#76dcee', 4) +
+      box(590, 230, 143, 138, '#76dcee', 4) +
+      box(590, 563, 143, 138, '#76dcee', 4),
+    box(196, 404, 539, 125, '#85f0ba', 4),
+    '',
+  ];
+  function legend(i) {
+    const items = [
+      [
+        ['accelerator', '가속기 카드', '4장 × 2묶음'],
+        ['fan', '냉각 팬', '오른쪽 큰 팬 4개'],
+        ['heatsink', '방열판', '금속 블록 2개'],
+        ['pcb', '별도 전시 기판', '장착 수에서 제외'],
+      ],
+      [
+        ['accelerator', '상단  01~04', '빨간 덮개 4장'],
+        ['accelerator', '하단  05~08', '빨간 덮개 4장'],
+        ['mainboard', '메인보드', '두 묶음 사이'],
+        ['pcb', '전시 기판', '기판 확대 보기'],
+      ],
+      [
+        ['fan', '냉각 팬', '큰 팬 4개'],
+        ['heatsink', '방열판', '팬 옆 금속 블록'],
+        ['psu', '전원 모듈', '작은 팬과 전원 단자'],
+      ],
+      [
+        ['mainboard', '메인보드', '중앙의 녹색 기판'],
+        ['dimm', '메모리 모듈', '나란히 놓인 슬롯'],
+        ['accelerator', '가속기 카드', '위아래 두 묶음'],
+      ],
+      [
+        ['pcb', '기판', '배선과 부품의 바탕'],
+        ['accelerator', '카드 외장', '서버 내부의 빨간 덮개'],
+        ['chassis', '서버 전체', '조립도 보기'],
+      ],
+    ][i];
+    return (
+      line('M1020 162V779', '#c9d6df', 2) +
+      text(1051, 200, serverViews[i].label, 29, graphite, 750) +
+      items
+        .map(([k, a, b], j) => {
+          const y = 272 + j * 130;
+          return part(
+            k,
+            { accelerator: 1, fan: 2, heatsink: 2, psu: 0, dimm: 3, mainboard: 3, pcb: 4, chassis: 0 }[
+              k
+            ],
+            rect(1045, y - 43, 349, 112, 'transparent') +
+              at(
+                1045,
+                y - 27,
+                0.86,
+                hardwareIcon(k, k === 'accelerator' ? cardRed : colors[serverParts[k][2]]),
+              ) +
+              text(1160, y, a, 22, graphite, 700, 228) +
+              text(1160, y + 33, b, 19, gray, 520, 228) +
+              line(`M1050 ${y + 66}H1388`, '#e0e8ee', 1.6),
+          );
+        })
+        .join('')
+    );
+  }
+  const pcb = part(
+    'pcb',
+    0,
+    at(92, 197, 8.1, bareBoard('#126454')) +
+      label(101, 175, '전시 기판', green) +
+      label(484, 175, '중앙 칩 패키지') +
+      line('M528 188V289', graphite, 2.5) +
+      circleAt(528, 291, 5, graphite) +
+      line('M375 725v32H197', gray, 2.5) +
+      label(91, 764, '접점 단자', gray) +
+      label(680, 765, '배치 설명용 모식도', gray),
+  );
+  let result = '';
+  if (show('diagram')) {
+    if (animated || view !== 4)
+      result += `<g id="server-assembly">${animated ? '<animate attributeName="display" values="inline;none" keyTimes="0;0.8" dur="10s" calcMode="discrete" repeatCount="indefinite"/>' : ''}${assembly}</g>`;
+    if (animated || view === 4)
+      result += `<g id="server-pcb"${animated ? ' display="none"' : ''}>${animated ? '<animate attributeName="display" values="none;inline" keyTimes="0;0.8" dur="10s" calcMode="discrete" repeatCount="indefinite"/>' : ''}${pcb}</g>`;
+  }
+  if (show('explain')) {
+    result += rect(52, 822, 1336, 76, '#eff4f7', 8);
+    tl.events.forEach((e, i) => {
+      if (animated || view === i)
+        result += group(
+          i,
+          legend(i) +
+            `<g pointer-events="none">${show('diagram') ? highlight[i] : ''}${text(80, 868, e.message, 22, graphite, 600, 1275)}</g>`,
+        );
+    });
+  }
+  return (
+    result +
+    text(52, 944, '제공 사진 3장 기준  ·  덮개를 연 상태의 배치도', 17, gray, 500) +
+    text(
+      1388,
+      944,
+      '부품의 크기와 배선은 설명을 위해 단순화했습니다.',
+      17,
+      gray,
+      500,
+      734,
+      'text-anchor="end"',
+    )
+  );
+}
+
 export const parts = {
   cpu: ['CPU', 'cpu', 'blue', 'cores', '프로세서 호스트 제어'],
   npu: ['NPU', 'brain-circuit', 'teal', 'matrix', '신경망 연산 가속기'],
@@ -33,6 +444,7 @@ export const parts = {
   filter: ['Filter', 'waveform', 'teal', 'wave', '필터'],
   power: ['Power', 'bolt', 'orange', 'bus', '전원'],
   clock: ['Clock', 'wave-square', 'slate', 'clock', '클록 클럭'],
+  ...serverParts,
 };
 export const layer = (id, name) => ({ id, name, show: true, lock: false });
 export function normalize(d) {
@@ -93,6 +505,7 @@ function example(title, subtitle, items, links) {
   });
 }
 export function trace(study) {
+  if (study.kind === 'server') return serverViews;
   if (study.kind === 'rngd') return rngdViews;
   const { kind, input } = study,
     events = [];
@@ -1060,6 +1473,23 @@ export const examples = {
       [4, 3, '재생', 'blue', 5],
     ],
   ),
+  '가속기 서버 · 내부 구조': normalize({
+    title: '가속기 서버  /  내부 구조',
+    subtitle: '가속기 카드 8장  ·  메인보드와 메모리  ·  냉각 팬과 방열판  ·  별도 전시 기판',
+    nodes: [],
+    study: { kind: 'server' },
+    layers: [layer('diagram', '서버 내부'), layer('explain', '부품과 설명')],
+  }),
+  '서버 부품 · 자유 배치': normalize({
+    title: '서버 부품',
+    subtitle: '각 기호를 끌어 배치하거나 부품 목록에서 더 추가할 수 있습니다.',
+    nodes: Object.keys(serverParts).map((type, i) => ({
+      id: 'hw' + i,
+      type,
+      x: 164 + (i % 4) * 264,
+      y: 226 + Math.floor(i / 4) * 206,
+    })),
+  }),
   'RNGD · 칩 내부망': normalize({
     title: 'RNGD  /  칩 내부 연결망',
     subtitle: '두 HBM3 경로가 칩 내부망을 통해 위아래 네 개씩 배치된 연산 블록(PE)과 연결됩니다.',
@@ -1401,6 +1831,7 @@ export function symbol(icons, k, c, x = 0, y = 0, size = 24) {
 }
 // 112 × 72 drawing surface; keep silhouettes legible in the parts panel.
 export function emblem(type, c) {
+  if (Object.hasOwn(serverParts, type)) return hardwareIcon(type, c);
   const dark = '#183952',
     paper = '#fff',
     light = '#ddf3fb',
@@ -2071,12 +2502,15 @@ export function render(
     right = Math.max(1040, ...nodes.map((n) => n.x + size(n)[0] + 55)),
     top = Math.min(0, ...nodes.map((n) => n.y - size(n)[1] - 124)),
     bottom = Math.max(d.study ? 600 : 570, ...nodes.map((n) => n.y + size(n)[1] + 68));
-  const isRngd = d.study?.kind === 'rngd';
-  const [X, Y, W, H] = view ?? (isRngd ? [0, 0, 1440, 978] : [left, top, right - left, bottom - top]);
+  const isRngd = d.study?.kind === 'rngd',
+    isServer = d.study?.kind === 'server';
+  const [X, Y, W, H] =
+    view ?? (isRngd || isServer ? [0, 0, 1440, 978] : [left, top, right - left, bottom - top]);
   let fx = '',
     body = '';
   if (tl.math)
     body = drawMath(d, tl.math, isAnimated, frame, { text, rect, line, middle, stageVisibility, round });
+  else if (isServer) body = serverDrawing(d, tl, isAnimated, frame);
   else if (isRngd) body = rngdDrawing(d, icons, tl, isAnimated, frame);
   else if (d.study) body = studyLayers(d, tl, isAnimated, frame);
   for (const l of d.study ? [] : d.layers) {
