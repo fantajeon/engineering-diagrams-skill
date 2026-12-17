@@ -67,6 +67,9 @@ function historyMove(from, to) {
   if (!from.length) return;
   to.push(doc);
   doc = from.pop();
+  testing = false;
+  acting = null;
+  readings.clear();
   selection = '';
   markDirty();
   refresh();
@@ -310,6 +313,403 @@ function syncSpans() {
   }
 }
 
+const readings = new Map();
+let testing = doc.nodes.some((n) => n.control),
+  acting = null;
+function setupControls() {
+  for (const id of ['controlCSS', 'controlMode', 'controlConfig', 'readoutCard']) $(id)?.remove();
+  const css = document.createElement('style');
+  css.id = 'controlCSS';
+  css.textContent = `
+  #controlMode{border-color:#78a8a3}#controlMode[aria-pressed=true]{color:white;background:#006f65}
+  @media(min-width:781px){#resetControls{display:none}} @media(max-width:780px){#resetPanel{display:none}}
+  #stage{position:relative}#readoutCard{position:absolute;z-index:6;background:white;box-shadow:0 6px 24px #16304229;border:1px solid #b8ccd5;border-top:4px solid #00796f;border-radius:8px;padding:14px 16px;width:min(345px,94%);max-height:65%;overflow:auto;overflow-wrap:anywhere}#readoutCard p{white-space:pre-wrap;margin:10px 0 0;line-height:1.65}#readoutCard strong{font-size:17px}#readoutCard button{padding:4px 9px}
+  #controlConfig select,#controlConfig textarea,#controlConfig input:not([type=checkbox]){width:100%}#controlConfig output{display:block;color:#ae3910;margin:8px 0}#controlConfig .row{justify-content:flex-end;margin-top:12px}
+  #paper [data-quick-cell]{cursor:pointer}#paper [data-quick-cell]:hover rect,#paper [data-act]:hover>rect:first-child,#paper [data-act]:focus-visible>rect:first-child{stroke:#068f80;stroke-width:3px}#paper [data-act]{cursor:pointer;outline:none}#paper [data-act=lift]{cursor:ns-resize}#paper [data-act=turn]{cursor:grab}
+  .controlRow{border-bottom:1px solid #dae4ea;padding:13px 0;display:grid;gap:9px}.controlRow strong{font-size:15px}.controlRow output{color:#006d63;font-weight:650;font-variant-numeric:tabular-nums}.controlRow label{font-size:13px}.stepKnob{width:103px;touch-action:none;cursor:grab;display:block;outline-offset:1px}.stepKnob:focus-visible{outline:2px solid #00796f}.handStation{display:flex;justify-content:space-evenly;align-items:center;padding:8px 0;margin-block:8px;background:#f1f6f8;border-radius:7px}.handStation input[type=range]{writing-mode:vertical-lr;direction:rtl;height:103px;width:26px;touch-action:none}.handStation output{text-align:center;display:block;font-weight:650;color:#006b62;font-variant-numeric:tabular-nums}.handStation label{text-align:center;font-size:12px;color:#455d70}.handStation>div{display:grid;justify-items:center}.controlRow .handStation{margin:0}.controlRow .handStation input[type=range]{height:90px}#controlStatus{white-space:normal}body.present .stagehead>#controlMode{display:inline-flex}
+  @media(max-width:1100px){.stagehead{flex-wrap:wrap;gap:3px}.stagehead button{padding:6px}}
+  `;
+  document.head.append(css);
+  $('connect').insertAdjacentHTML(
+    'beforebegin',
+    `<button id="controlMode">${glyph('hand-click')}<span>조작</span></button>`,
+  );
+  $('stage').insertAdjacentHTML(
+    'beforeend',
+    '<section id="readoutCard" hidden role="region" aria-label="설명 오버레이"><div class="row"><strong class="grow"></strong><button aria-label="설명 닫기">닫기</button></div><p></p></section>',
+  );
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<dialog id="controlConfig" aria-labelledby="configTitle"></dialog>',
+  );
+  $('readoutCard').querySelector('button').onclick = closeCard;
+  $('controlMode').onclick = () => {
+    if (markup) return notify('주석을 저장하거나 취소한 뒤 조작하세요.', true);
+    if (!testing && !doc.nodes.some((n) => n.control)) {
+      const n = item(selection) ?? doc.nodes.find((n) => !n.bits && !locked(n));
+      if (n && !n.bits && !n.from && !locked(n)) return configure(n);
+      return notify('먼저 잠기지 않은 부품을 선택하세요.', true);
+    }
+    switchTesting(!testing);
+  };
+}
+function closeCard() {
+  if (!$('readoutCard').hidden) notify('설명창을 닫았습니다.');
+  $('readoutCard').hidden = true;
+}
+function showCard(title, message, element) {
+  play(false);
+  const card = $('readoutCard');
+  card.querySelector('strong').textContent = title;
+  card.querySelector('p').textContent = message;
+  card.hidden = false;
+  const a = element.getBoundingClientRect(),
+    b = $('stage').getBoundingClientRect();
+  card.style.left =
+    clamp(a.left + a.width / 2 - b.left - card.offsetWidth / 2, 6, b.width - card.offsetWidth - 6) +
+    'px';
+  const y = a.top - b.top - card.offsetHeight - 12;
+  card.style.top =
+    clamp(y >= 42 ? y : a.bottom - b.top + 10, 6, b.height - card.offsetHeight - 6) + 'px';
+  card.scrollTop = 0;
+  notify(title + ' · 설명을 열었습니다.');
+}
+function switchTesting(on) {
+  testing = on;
+  selection = '';
+  acting = null;
+  readings.clear();
+  closeCard();
+  play(false);
+  setMode('');
+  tab = 0;
+  refresh();
+  notify(
+    on
+      ? '부품을 누르거나 손잡이를 끌어 보세요. 원래 배치로 돌아가려면 편집을 누르세요.'
+      : '편집 모드입니다. 부품을 선택하고 동작 설정을 누르세요.',
+  );
+}
+function configure(n) {
+  const dlg = $('controlConfig'),
+    c = n.control ?? {
+      kind: 'overlay',
+      target: n.id,
+      amount: 80,
+      value: 0,
+      message: n.detail,
+      face: false,
+    };
+  play(false);
+  closeCard();
+  dlg.innerHTML = `<h2 id="configTitle">동작 설정 · ${esc(n.name)}</h2><label for="actionType">조작 방식</label><select id="actionType">${Object.entries(
+    controlNames,
+  )
+    .map(([k, t]) => opt(k, t, c.kind))
+    .join('')}</select>
+  <label for="actionTarget">반응할 부품</label><select id="actionTarget">${doc.nodes
+    .filter((m) => !m.bits)
+    .map((m) => opt(m.id, (m.id === n.id ? '자기 자신 · ' : '') + m.name, c.target))
+    .join('')}</select>
+  <div id="travelField"><label id="travelLabel" for="travel"></label><input type="number" id="travel" min="1" max="360" value="${c.amount}"><label for="initialValue">초깃값 (%)</label><input id="initialValue" type="number" min="0" max="100" value="${c.value}"></div>
+  <div id="noteField"><label for="actionText">겹쳐 보여 줄 설명</label><textarea rows="4" maxlength="500" id="actionText">${esc(c.message)}</textarea></div>
+  <label id="switchField"><input type="checkbox" id="startOn" ${c.value === 100 ? 'checked' : ''}> 처음부터 켜기</label>
+  <label><input id="controlFace" type="checkbox" ${c.face ? 'checked' : ''}> 부품 대신 조작기 모양 표시</label><p id="configHelp" class="dim"></p><output role="alert"></output><div class="row">${n.control ? '<button id="unsetControl">동작 삭제</button>' : ''}<button id="cancelControl">취소</button><button class="primary" id="setControl">적용 후 조작</button></div>`;
+  const update = () => {
+    const k = $('actionType').value;
+    $('travelField').hidden = !['turn', 'lift'].includes(k);
+    $('noteField').hidden = k !== 'overlay';
+    $('switchField').hidden = k !== 'press';
+    $('travelLabel').textContent =
+      k === 'turn' ? '회전 범위 (1~360°)' : '전체 이동 거리 (1~360, 도면 단위)';
+    $('configHelp').textContent = {
+      press: '누를 때마다 대상의 강조 표시가 켜지고 꺼집니다.',
+      turn: '시계 방향으로 돌리면 대상의 그림이 회전합니다.',
+      lift: '위로 끌면 대상이 올라갑니다. 초깃값일 때의 높이가 편집 위치입니다.',
+      overlay: '누르면 대상 근처에 설명이 뜹니다. 닫기 또는 Esc로 닫습니다.',
+    }[k];
+  };
+  $('actionType').onchange = () => {
+    const k = $('actionType').value;
+    $('travel').value = k === 'turn' ? 360 : 80;
+    $('initialValue').value = k === 'lift' ? 50 : 0;
+    update();
+  };
+  update();
+  $('cancelControl').onclick = () => dlg.close();
+  if (n.control)
+    $('unsetControl').onclick = () => {
+      dlg.close();
+      commit(() => delete n.control, '동작을 삭제했습니다.', true);
+    };
+  $('setControl').onclick = () => {
+    const kind = $('actionType').value,
+      continuous = kind === 'lift' || kind === 'turn';
+    const control = {
+      kind,
+      target: $('actionTarget').value,
+      amount: continuous ? $('travel').valueAsNumber : 1,
+      value: continuous
+        ? $('initialValue').valueAsNumber
+        : kind === 'press' && $('startOn').checked
+          ? 100
+          : 0,
+      face: $('controlFace').checked,
+      message: kind === 'overlay' ? $('actionText').value.trim() : '',
+    };
+    try {
+      validateControls(doc.nodes.map((m) => (m === n ? { ...n, control } : m)));
+    } catch (e) {
+      dlg.querySelector('output').textContent = e.message;
+      return;
+    }
+    dlg.close();
+    if (commit(() => (n.control = control), '동작을 저장했습니다.', true)) switchTesting(true);
+  };
+  dlg.showModal();
+}
+function knobAngle(x, y) {
+  return (Math.atan2(x, -y) * 180) / Math.PI;
+}
+function knobValue(angle, previous) {
+  if (Math.abs(angle) > 135) return previous < 50 ? 0 : 100;
+  return (angle + 135) / 2.7;
+}
+function bindKnob(el, max, read, change) {
+  const drag = (e) => {
+    const b = el.getBoundingClientRect(),
+      x = e.clientX - b.left - b.width / 2,
+      y = e.clientY - b.top - b.height / 2;
+    if (Math.hypot(x, y) > 7)
+      change(Math.round((max * knobValue(knobAngle(x, y), (read() * 100) / max)) / 100));
+  };
+  el.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    el.setPointerCapture(e.pointerId);
+    drag(e);
+  };
+  el.onpointermove = (e) => {
+    if (el.hasPointerCapture(e.pointerId)) drag(e);
+  };
+  el.onkeydown = (e) => {
+    const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, Home: -max, End: max }[e.key];
+    if (d == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    change(clamp(read() + d, 0, max));
+  };
+}
+function knobHTML(label, max) {
+  return `<svg class="stepKnob" viewBox="-52 -52 104 104" role="slider" tabindex="0" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${max}"></svg>`;
+}
+function setKnob(el, value, max) {
+  if (el.getAttribute('aria-valuenow') === String(value)) return;
+  el.setAttribute('aria-valuenow', value);
+  el.innerHTML = knobFace((value * 100) / max, colors.teal);
+}
+function currentValue(n) {
+  return readings.get(n.id) ?? n.control.value;
+}
+function nodeElement(id) {
+  return svg.querySelector(`[data-item="${id}"]`);
+}
+function syncActuator(n) {
+  const v = currentValue(n),
+    c = n.control,
+    row = $('control-' + n.id),
+    target = nodeElement(c.target),
+    el = nodeElement(n.id);
+  if (!el) return;
+  if (target && ['overlay', 'press'].includes(c.kind) && !target.dataset.act)
+    target.style.cursor = 'pointer';
+  const range = ['lift', 'turn'].includes(c.kind),
+    label = controlLabel(c, v);
+  el.dataset.act = c.kind;
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('role', range ? 'slider' : 'button');
+  el.setAttribute('aria-label', n.name + ' · ' + controlNames[c.kind]);
+  if (range) {
+    for (const [k, x] of Object.entries({ min: 0, max: 100, now: v, text: label }))
+      el.setAttribute('aria-value' + k, x);
+  }
+  if (c.kind === 'press') el.setAttribute('aria-pressed', String(!!v));
+  if (!row) return;
+  row.querySelector('output').textContent = target ? label : '대상 숨김';
+  const dial = row.querySelector('.stepKnob'),
+    slider = row.querySelector('input'),
+    button = row.querySelector('button');
+  if (dial) setKnob(dial, v, 100);
+  if (slider) slider.value = v;
+  if (button) {
+    button.disabled = !target;
+    if (c.kind === 'press') {
+      button.textContent = v ? '끄기' : '켜기';
+      button.setAttribute('aria-pressed', String(!!v));
+    }
+  }
+}
+function changeControl(n, value) {
+  const c = n.control,
+    t = item(c.target),
+    target = nodeElement(c.target);
+  if (!target) return notify('대상 레이어가 숨겨져 있습니다.', true);
+  if (c.kind === 'overlay') return showCard(t.name, c.message || t.detail || t.name, target);
+  closeCard();
+  const v = clamp(Math.round(value), 0, 100);
+  readings.set(n.id, v);
+  for (const m of new Set([n, t])) {
+    const el = nodeElement(m.id),
+      visual = nodeVisual(m, tl.nodes, icons, readings);
+    el.setAttribute('transform', `translate(${m.x} ${visual.y})`);
+    el.innerHTML = visual.body;
+  }
+  syncActuator(n);
+  const label = `${n.name} → ${t.name} · ${controlLabel(c, v)}`;
+  if ($('controlStatus')) $('controlStatus').textContent = label;
+  notify('HTML은 설정한 초깃값으로 열립니다. 현재 모습은 SVG로 저장하세요.');
+}
+function controlPanel(p) {
+  const controls = tl.nodes.filter((n) => n.control);
+  p.innerHTML =
+    '<h3>조작</h3><p class="dim">도면이나 아래 조작부를 사용하세요. 편집으로 돌아가면 초깃값으로 복원됩니다.</p>' +
+    controls
+      .map((n) => {
+        const c = n.control;
+        return `<div class="controlRow" id="control-${n.id}"><div class="row"><strong class="grow">${esc(n.name)}</strong><output></output></div><span class="dim">${esc(controlNames[c.kind])} → ${esc(item(c.target).name)}</span>${c.kind === 'lift' ? `<input aria-label="${esc(n.name)} 조절" type="range" min="0" max="100">` : c.kind === 'turn' ? `<div class="handStation">${knobHTML(n.name + ' 다이얼', 100)}</div>` : `<button>${c.kind === 'press' ? '켜기' : '설명 보기'}</button>`}</div>`;
+      })
+      .join('') +
+    '<button class="wide spaced" id="resetPanel">초기화</button>';
+  for (const n of controls) {
+    const row = $('control-' + n.id),
+      knob = row.querySelector('.stepKnob'),
+      slider = row.querySelector('input'),
+      button = row.querySelector('button');
+    if (slider) slider.oninput = () => changeControl(n, +slider.value);
+    if (knob)
+      bindKnob(
+        knob,
+        100,
+        () => currentValue(n),
+        (v) => changeControl(n, v),
+      );
+    if (button) button.onclick = () => changeControl(n, 100 - currentValue(n));
+    syncActuator(n);
+  }
+  $('resetPanel').onclick = resetPanel;
+}
+function resetPanel() {
+  readings.clear();
+  acting = null;
+  closeCard();
+  refresh();
+  notify('조작부를 초깃값으로 돌렸습니다.');
+}
+function startAct(e, n, p) {
+  if (acting) return;
+  if (!n?.control) {
+    closeCard();
+    const linked = tl.nodes.find((m) => m.control?.target === n?.id && m.control);
+    if (linked && ['overlay', 'press'].includes(linked.control.kind))
+      return changeControl(linked, 100 - currentValue(linked));
+    if (linked) notify(linked.name + ' 조작부의 손잡이를 끌어 보세요.');
+    return;
+  }
+  e.preventDefault();
+  const c = n.control;
+  if (c.kind === 'press' || c.kind === 'overlay') return changeControl(n, 100 - currentValue(n));
+  const g = nodeElement(n.id);
+  const origin = new DOMPoint(c.face ? -53 : 0, 0)
+    .matrixTransform(g.getScreenCTM())
+    .matrixTransform(svg.getScreenCTM().inverse());
+  acting = { n, id: e.pointerId, p, v: currentValue(n), origin };
+  $('paper').setPointerCapture(e.pointerId);
+  moveAct(e);
+}
+function moveAct(e) {
+  if (!acting || acting.id !== e.pointerId) return;
+  const { n, p, v, origin } = acting,
+    q = point(e),
+    c = n.control,
+    dx = q.x - origin.x,
+    dy = q.y - origin.y;
+  if (c.kind === 'turn') {
+    if (Math.hypot(dx, dy) < 6) return;
+    changeControl(n, knobValue(knobAngle(dx, dy), currentValue(n)));
+  } else
+    changeControl(
+      n,
+      c.face && Math.abs(p.x - origin.x) < 40 && c.target !== n.id
+        ? 50 - (dy * 100) / 84
+        : v + p.y - q.y,
+    );
+}
+function keyControl(e) {
+  const n = item(e.target.closest('[data-act]')?.dataset.item);
+  if (!n?.control) return false;
+  const v = currentValue(n),
+    range = ['turn', 'lift'].includes(n.control.kind);
+  const delta = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, Home: -100, End: 100 }[e.key];
+  if (range && delta != null) changeControl(n, v + delta);
+  else if (!range && ['Enter', ' '].includes(e.key)) changeControl(n, 100 - v);
+  else return false;
+  e.preventDefault();
+  return true;
+}
+function quickStation() {
+  const count = tl.events.length;
+  return `<div class="handStation" id="quickStation"><div><input type="range" min="1" max="${count}" aria-label="단계 슬라이더" id="quickSlider"><label for="quickSlider">단계 이동</label></div><div>${knobHTML('단계 다이얼', count - 1)}<output></output></div></div><div class="dim">숫자 칸을 누르면 해당 값의 역할이 표시됩니다.</div>`;
+}
+function bindQuickStation() {
+  const go = (i) => {
+    play(false);
+    seek(i * 24 + 20);
+  };
+  $('quickSlider').oninput = (e) => go(+e.target.value - 1);
+  bindKnob(
+    $('quickStation').querySelector('.stepKnob'),
+    tl.events.length - 1,
+    () => Math.floor(frame / 24),
+    go,
+  );
+  syncQuickStation();
+}
+function syncQuickStation() {
+  const i = Math.floor(frame / 24),
+    count = tl.events.length,
+    station = $('quickStation');
+  if (station) {
+    $('quickSlider').value = i + 1;
+    station.querySelector('output').textContent = `${i + 1} / ${count} 단계`;
+    setKnob(station.querySelector('.stepKnob'), i, count - 1);
+  }
+  const layer = svg.querySelector('#layer-diagram');
+  if (!layer || layer.dataset.visible === String(i)) return;
+  layer.dataset.visible = i;
+  for (const g of layer.children) g.style.pointerEvents = +g.dataset.stage === i ? 'auto' : 'none';
+  const explanation = svg.querySelector('#layer-explain');
+  if (explanation) explanation.style.pointerEvents = 'none';
+}
+function explainQuick(el) {
+  if (!el) return closeCard();
+  const e = tl.events[Math.floor(frame / 24)],
+    j = Number(el.dataset.quickCell),
+    v = e.before[j],
+    moved = e.swap && (j === e.scan || j === e.swapWith),
+    other = j === e.scan ? e.swapWith : e.scan;
+  const index = moved && frame % 24 >= 18 ? other : j;
+  let role;
+  if (e.fixed.includes(j)) role = '정렬이 끝난 위치입니다. 이후 비교와 교환에서 제외됩니다.';
+  else if (j < e.lo || j > e.hi) role = '현재 정렬 중인 구간 밖에 있어 차례를 기다립니다.';
+  else if (j === e.hi)
+    role = '현재 구간의 마지막 값으로 선택한 피벗입니다. 나머지 값을 이 값과 비교합니다.';
+  else if (j === e.scan) role = e.message;
+  else if (moved) role = `피벗보다 큰 값입니다. 두 칸 [${j}], [${e.scan}]의 값을 바꿉니다.`;
+  else if (j < e.boundary) role = `피벗 ${e.pivot} 이하인 값으로, 왼쪽에 모인 상태입니다.`;
+  else if (j < e.scan) role = `피벗 ${e.pivot}보다 큰 값입니다. 분할이 끝나면 피벗 오른쪽에 놓입니다.`;
+  else role = `아직 피벗과 비교하기 전입니다.`;
+  showCard(`값 ${v} · 위치 [${index}]`, role + (moved ? `\n이동 경로  [${j}] → [${other}]` : ''), el);
+}
+
 function updateQuickStep() {
   if (doc.study?.kind !== 'quick' || !$('quickCount')) return;
   const i = Math.floor(frame / 24),
@@ -327,7 +727,9 @@ function seek(i) {
     if ($('mathReadout'))
       $('mathReadout').textContent = '그래프의 위치를 선택하거나 아래 시간을 조절하세요.';
   }
+  if (i !== frame) closeCard();
   frame = Math.max(0, Math.min(tl.frames - 1, i));
+  if (doc.study?.kind === 'quick') syncQuickStation();
   svg.setCurrentTime((frame + 0.001) / 12);
   $('frame').value = frame;
   updateQuickStep();
@@ -369,7 +771,8 @@ function tick(t) {
 function paint(view) {
   $('reviewData').textContent = safeJSON(reviewPacket());
   tl = timeline(doc);
-  const s = render(doc, icons, license, true, view),
+  closeCard();
+  const s = render(doc, icons, license, true, view, null, null, testing ? readings : null),
     n = item(selection);
   let overlay = '';
   if (n && tl.nodes.includes(n)) {
@@ -384,7 +787,7 @@ function paint(view) {
       'stroke="#08786d" stroke-dasharray="5 3" stroke-width="2" pointer-events="none"',
     );
   }
-  if (showNotes && !document.body.classList.contains('present'))
+  if (!testing && showNotes && !document.body.classList.contains('present'))
     doc.notes.forEach((a, i) => {
       if (a.done === a.rev || markup?.id === a.id) return;
       if (a.mark && a.placed !== a.rev)
@@ -398,6 +801,15 @@ function paint(view) {
   $('paper').innerHTML = s.replace(/<\/svg>$/, () => overlay + '</svg>');
   svg = $('paper').firstElementChild;
   svg.pauseAnimations();
+  $('timeline').hidden = testing && tl.frames === 1;
+  $('controlMode').hidden = !!doc.study || !doc.nodes.some((n) => !n.bits);
+  $('controlMode').title = testing ? '편집 모드로 돌아가기' : '조작 모드 또는 동작 설정';
+  $('controlMode').setAttribute('aria-pressed', String(testing));
+  $('controlMode').querySelector('span').textContent = testing ? '편집' : '조작';
+  $('tabs').hidden = testing;
+  for (const k of ['connect', 'annotate', 'straight', 'bezier', 'picture', 'undo', 'redo'])
+    $(k).hidden = testing;
+  if (testing) for (const n of tl.nodes) if (n.control) syncActuator(n);
   if (!document.body.classList.contains('present') && showNotes)
     for (const a of doc.notes)
       if (a.mark && a.done !== a.rev && a.placed !== a.rev)
@@ -417,11 +829,13 @@ function paint(view) {
   $('paper').style.cursor =
     isProjected() && !mode && !markup && !boardLocked() ? (boardDrag ? 'grabbing' : 'grab') : '';
   $('connect').disabled = !!doc.study;
-  $('summary').textContent = tl.math
-    ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
-    : doc.study
-      ? tl.events.length + '단계 · 12 fps · 120 BPM'
-      : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
+  $('summary').textContent = testing
+    ? '조작부 ' + tl.nodes.filter((n) => n.control).length + '개 · HTML 저장 시 동작 유지'
+    : tl.math
+      ? '수학 도구 · ' + tl.frames + '프레임 · 12 fps'
+      : doc.study
+        ? tl.events.length + '단계 · 12 fps · 120 BPM'
+        : `블록 ${tl.nodes.length} · 연결 ${tl.edges.length} · 12 fps · 120 BPM`;
   $('template').value = Object.keys(examples).find((k) => examples[k].title === doc.title) ?? '';
 }
 function setMode(v) {
@@ -470,6 +884,13 @@ function inspect() {
   p.onclick = null;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
+  if (testing) {
+    p.innerHTML =
+      '<button id="leaveControls">편집으로 돌아가기</button><button id="resetControls">초기화</button><span id="controlStatus" class="grow dim">도면과 왼쪽 패널의 조작값이 함께 바뀝니다.</span>';
+    $('leaveControls').onclick = () => switchTesting(false);
+    $('resetControls').onclick = resetPanel;
+    return;
+  }
   if (tl.math) {
     p.innerHTML =
       '<button id="mathStart">처음</button><button id="mathMid">중간</button><button id="mathEnd">끝</button><span id="mathReadout" class="dim grow"></span>';
@@ -584,7 +1005,7 @@ function inspect() {
       .filter((l) => !l.lock && l.show)
       .map((l) => opt(l.id, l.name, n.layer))
       .join('')}</select>` +
-    (!n.from && !n.bits ? btn('savePart', '내 부품에 저장') : '') +
+    (!n.from && !n.bits ? btn('configure', '동작 설정') + btn('savePart', '내 부품에 저장') : '') +
     btn('delete', '삭제', 'trash') +
     btn('close', '선택 해제', 'x', 'flat');
   for (const el of p.querySelectorAll('input,select'))
@@ -601,6 +1022,7 @@ function inspect() {
       paint();
     }
     if (k === 'delete') remove(n);
+    if (k === 'configure') configure(n);
     if (k === 'savePart') savePreset(n);
   };
 }
@@ -609,6 +1031,8 @@ function remove(n) {
     return notify('잠긴 레이어의 연결을 먼저 해제하세요.', true);
   commit(
     () => {
+      if (doc.nodes.some((m) => m !== n && m.control?.target === n.id))
+        throw Error('이 부품에 연결된 동작 설정을 먼저 삭제하세요.');
       doc.nodes = doc.nodes.filter((x) => x !== n);
       doc.edges = doc.edges.filter((x) => x !== n && x.from !== n.id && x.to !== n.id);
       selection = '';
@@ -1215,7 +1639,9 @@ function stepPanel(p) {
     (mat || seq ? field('inputB', seq ? '메시지' : '행렬 B', right, seq ? 7 : 3) : '') +
     '<button class="primary" id="recalc">입력 적용</button></div>' +
     (quick
-      ? '<div class="row spaced"><button id="quickMix" class="grow">섞기</button><button id="quickTies" class="grow">중복 예제</button></div><h3>칸 색상</h3><div class="grid" style="font-size:13px">' +
+      ? '<div class="row spaced"><button id="quickMix" class="grow">섞기</button><button id="quickTies" class="grow">중복 예제</button></div>' +
+        quickStation() +
+        '<h3>칸 색상</h3><div class="grid" style="font-size:13px">' +
         [
           ['#b84914', '피벗'],
           ['#255ab8', '비교할 값'],
@@ -1257,6 +1683,7 @@ function stepPanel(p) {
       .join('') +
     '</div>';
   if (quick) {
+    bindQuickStation();
     $('quickTies').onclick = () => {
       $('inputA').value = '4, -2, 4, 1, 0, -2, 4';
       $('recalc').click();
@@ -1312,6 +1739,7 @@ function flagStep() {
 }
 function panel() {
   const p = $('panel');
+  if (testing) return controlPanel(p);
   $('tabs').innerHTML = [
     ['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)
       ? '구조'
@@ -2231,8 +2659,10 @@ $('paper').onpointerdown = (e) => {
     n = item(id),
     p = point(e);
   if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
+  if (testing) return startAct(e, n, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (doc.study?.kind === 'quick') return explainQuick(e.target.closest('[data-quick-cell]'));
   if (isProjected()) {
     if (boardLocked()) return notify('주석의 위치를 유지하려고 시점을 고정했습니다.');
     play(false);
@@ -2293,6 +2723,7 @@ $('paper').onpointerdown = (e) => {
   }
 };
 $('paper').onpointermove = (e) => {
+  if (acting) return moveAct(e);
   if (boardDrag) {
     const { x, y, study } = boardDrag;
     const yaw = clamp(study.yaw + Math.round((e.clientX - x) * 0.14), ...projectionLimits().yaw),
@@ -2313,6 +2744,13 @@ $('paper').onpointermove = (e) => {
   paint(view);
 };
 function finishDrag(e) {
+  if (acting) {
+    if (e.pointerId === acting.id) {
+      if (e.type === 'pointercancel') changeControl(acting.n, acting.v);
+      acting = null;
+    }
+    return;
+  }
   if (boardDrag) {
     const { study } = boardDrag;
     boardDrag = null;
@@ -2376,6 +2814,9 @@ $('template').firstElementChild.disabled = true;
 $('template').onchange = (e) => {
   const d = examples[e.target.value];
   if (!d) return;
+  testing = d.nodes.some((n) => n.control);
+  acting = null;
+  readings.clear();
   setMode('');
   selection = '';
   frame = 0;
@@ -2390,6 +2831,10 @@ $('template').onchange = (e) => {
     !['rngd', 'server', 'board3d', 'package3d', 'quick'].includes(d.study?.kind) &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
+  if (testing) {
+    play(false);
+    notify('버튼을 누르거나 손잡이를 끌어 보세요.');
+  }
   if (d.study?.kind === 'quick') notify('재생을 누르거나 다음 분할로 이동해 피벗의 위치를 확인하세요.');
   if (['rngd', 'server', 'board3d', 'package3d'].includes(d.study?.kind))
     notify(
@@ -2417,10 +2862,15 @@ $('save').onclick = () => saveHTML(false);
 $('svg').onclick = () =>
   download(
     tl.math ? '.plot.svg' : doc.study ? '.step-' + (1 + Math.floor(frame / 24)) + '.svg' : '.svg',
-    render(doc, icons, license, false, null, manualCell ?? frame, frame),
+    render(doc, icons, license, false, null, manualCell ?? frame, frame, testing ? readings : null),
     'image/svg+xml',
   );
-$('motion').onclick = () => download('.motion.svg', render(doc, icons, license, true), 'image/svg+xml');
+$('motion').onclick = () =>
+  download(
+    '.motion.svg',
+    render(doc, icons, license, true, null, null, null, testing ? readings : null),
+    'image/svg+xml',
+  );
 $('play').onclick = () => play(!playing);
 $('frame').oninput = (e) => {
   play(false);
@@ -2455,6 +2905,16 @@ $('present').onclick = () => {
   inspect();
 };
 window.onkeydown = (e) => {
+  if ($('controlConfig').open) return;
+  if (e.key === 'Escape' && !$('readoutCard').hidden) {
+    e.preventDefault();
+    return closeCard();
+  }
+  if (testing) {
+    if (keyControl(e)) return;
+    if (e.key === 'Escape' && !document.body.classList.contains('present')) return switchTesting(false);
+    if (e.key !== 'Escape') return;
+  }
   if (markup) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -2493,8 +2953,13 @@ window.onbeforeunload = (e) => {
     e.returnValue = true;
   }
 };
+setupControls();
 validate(doc, icons);
 refresh();
+if (testing) {
+  play(false);
+  notify('조작할 부품을 누르거나 손잡이를 끌어 보세요. 편집에서 동작을 바꿀 수 있습니다.');
+}
 if (['rngd', 'server', 'board3d', 'package3d'].includes(doc.study?.kind)) {
   play(false);
   notify(

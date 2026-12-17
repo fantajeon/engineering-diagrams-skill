@@ -589,3 +589,43 @@ test('quicksort example, input limits and frame-specific SVG', () => {
   assert.match(v(null), /오름차순 정렬 완료/);
   assert.match(render(d, icons, license, true), /<animateTransform/);
 });
+test('the control panel changes only the live target and leaves the saved positions untouched', () => {
+  const d = structuredClone(examples['조작 패널 · 환기 장치']),
+    before = structuredClone(d);
+  const still = render(d, icons, license),
+    values = new Map([
+      ['ctrl0', 100],
+      ['ctrl1', 100],
+      ['ctrl2', 25],
+    ]);
+  const moved = render(d, icons, license, false, null, null, null, values);
+  assert.match(still, /data-item="gate" transform="translate\(397 238\)"/);
+  assert.match(moved, /data-item="gate" transform="translate\(397 194\)"/);
+  assert.match(moved, /rotate\(90 0 -23\)/);
+  assert.match(moved, /fill-opacity=".12"/);
+  assert.doesNotMatch(moved, /각 조작은 독립적|<script|NaN|undefined/);
+  assert.deepEqual(d, before);
+  const restored = JSON.parse(JSON.stringify(d));
+  validate(restored, icons);
+  assert.equal(render(restored, icons, license), still);
+});
+test('control settings accept only local targets, supported actions and bounded values', () => {
+  const source = examples['조작 패널 · 환기 장치'];
+  for (const change of [
+    { kind: 'run' },
+    { target: 'missing' },
+    { amount: 400 },
+    { value: -1 },
+    { value: 101 },
+    { value: 50 },
+    { message: 'x'.repeat(501) },
+    { face: 'yes' },
+  ]) {
+    const d = structuredClone(source);
+    Object.assign(d.nodes[4].control, change);
+    assert.throws(() => validate(d, icons));
+  }
+  const d = structuredClone(source);
+  d.nodes[2].control = { ...d.nodes[4].control };
+  assert.throws(() => validate(d, icons), /두 번/);
+});

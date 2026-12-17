@@ -1177,11 +1177,7 @@ function quickTrace(a) {
       );
       return;
     }
-    record(
-      'pick',
-      `피벗 ${pivot} 선택`,
-      `${range(lo, hi)}의 마지막 칸 [${hi}]에 있는 값이 피벗입니다.`,
-    );
+    record('pick', `피벗 ${pivot} 선택`, `${range(lo, hi)}의 마지막 칸 [${hi}]에 있는 값이 피벗입니다.`);
     for (let j = lo; j < hi; j++) {
       comparisons++;
       const v = a[j],
@@ -1568,7 +1564,11 @@ function drawQuick(e, index, count, animated, local) {
               ? '#e9eef2'
               : '#dce8f1';
     const fg = isFixed || isPivot || isScanned || partner ? 'white' : j < lo || j > hi ? '#576c7d' : ink;
-    const cell = rect(x(j) - w / 2, 245, w, 58, color, 9) + middle(x(j), 285, v, 32, fg, 740, w - 8);
+    const cell =
+      `<g data-quick-cell="${j}">` +
+      rect(x(j) - w / 2, 245, w, 58, color, 9) +
+      middle(x(j), 285, v, 32, fg, 740, w - 8) +
+      `</g>`;
     graphic += middle(x(j), 388, `[${j}]`, 16, muted, 520);
     if (swap && (j === scan || partner)) {
       const dx = x(j === scan ? swapWith : scan) - x(j);
@@ -2297,6 +2297,168 @@ function rngdDrawing(d, icons, tl, animated, frame) {
   );
 }
 
+const controlNames = {
+  press: '누름 버튼',
+  lift: '세로 슬라이더',
+  turn: '회전 다이얼',
+  overlay: '설명 오버레이',
+};
+function validateControls(nodes) {
+  const parts = new Set(nodes.filter((n) => !n.bits).map((n) => n.id));
+  for (const n of nodes) {
+    const c = n.control;
+    if (c === undefined) continue;
+    if (!c || n.bits || !Object.hasOwn(controlNames, c.kind) || !parts.has(c.target))
+      throw Error('조작 방식과 대상 부품을 확인하세요.');
+    if (
+      !Number.isInteger(c.value) ||
+      c.value < 0 ||
+      c.value > 100 ||
+      (c.kind === 'press' && ![0, 100].includes(c.value)) ||
+      typeof c.face !== 'boolean' ||
+      typeof c.message !== 'string' ||
+      c.message.length > 500 ||
+      !Number.isInteger(c.amount) ||
+      c.amount < 1 ||
+      c.amount > 360
+    )
+      throw Error('초깃값, 이동 거리 또는 회전 각도를 확인하세요.');
+    if (
+      c.kind !== 'overlay' &&
+      nodes.some((m) => m !== n && m.control?.kind === c.kind && m.control.target === c.target)
+    )
+      throw Error('같은 부품에 같은 동작이 두 번 연결되어 있습니다.');
+  }
+}
+function controlLabel(c, v) {
+  if (c.kind === 'press') return v ? '켜짐' : '꺼짐';
+  if (c.kind === 'overlay') return '설명 보기';
+  return c.kind === 'turn' ? Math.round((c.amount * v) / 100) + '°' : v + '%';
+}
+function knobFace(value, color) {
+  const at = (a, r) => [
+    round(r * Math.sin((a * Math.PI) / 180)),
+    round(-r * Math.cos((a * Math.PI) / 180)),
+  ];
+  const tick = (a, i) =>
+    line(
+      `M${at(a, i % 3 === 0 ? 40 : 43).join(' ')}L${at(a, 47).join(' ')}`,
+      a <= value * 2.7 - 135 ? color : '#94a9b9',
+      i % 3 === 0 ? 2.6 : 1.5,
+    );
+  return (
+    repeat(19, (i) => tick(i * 15 - 135, i)) +
+    `<circle cy="2" r="35" fill="#a2b1bd"/><circle r="35" fill="#263e50"/><circle r="29" fill="#344e62" stroke="#526b7a"/><g transform="rotate(${round(value * 2.7 - 135)})"><path d="M0 -30V-16" stroke="#b4ffec" stroke-width="5" stroke-linecap="round"/></g>`
+  );
+}
+function controlFace(n, v = n.control.value) {
+  const c = n.control,
+    k = c.kind,
+    col = colors[n.color];
+  let art = '';
+  if (k === 'turn') art = knobFace(v, col);
+  if (k === 'lift') {
+    const y = 42 - v * 0.84;
+    art =
+      repeat(11, (i) => line(`M-25 ${i * 8.4 - 42}h${i % 5 ? 6 : 11}`, '#728899', 1.5)) +
+      rect(-4, -46, 8, 92, '#243b50', 4) +
+      rect(-2, y, 4, 44 - y, col, 2) +
+      rect(-16, y - 10, 32, 22, '#99adbc', 5) +
+      rect(-16, y - 12, 32, 22, '#f8fbfd', 5, 'stroke="#93a6b4"') +
+      line(`M-11 ${y - 1}h22`, col, 3);
+  }
+  if (k === 'press')
+    art = `<circle r="42" fill="#e0e9ee"/><circle r="36" fill="#192f40"/><circle cy="${v ? 0 : -5}" r="32" fill="${v ? col : '#496579'}" stroke="${v ? '#91ead8' : '#839aa9'}" stroke-width="2"/><path transform="translate(0 ${v ? 0 : -5})" d="M0 -17V-1M-9 -10A15 15 0 1 0 9 -10" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/>`;
+  if (k === 'overlay')
+    art =
+      rect(-37, -39, 64, 65, '#d9e4ed', 6) +
+      rect(-25, -27, 64, 63, 'white', 6, `stroke="${col}" stroke-width="2.4"`) +
+      line('M-11 -9h36M-11 4h36M-11 17h21', col, 3);
+  return (
+    rect(-110, -68, 220, 136, '#f6f9fb', 10, 'stroke="#bfcfd9" stroke-width="1.5"') +
+    `<g transform="translate(-53 0)">${art}</g>` +
+    text(2, -25, n.name, 17, ink, 700, 103) +
+    text(2, 6, controlLabel(c, v), 19, col, 730, 102) +
+    text(
+      2,
+      34,
+      { lift: '위아래로 끌기', turn: '돌리기', press: '눌러 전환', overlay: '눌러 열기' }[k],
+      13,
+      muted,
+      550,
+      101,
+    )
+  );
+}
+function controlExample() {
+  const nodes = [
+    ['lamp', 'bulb', '전원 표시등', '버튼으로 켜기', 'teal'],
+    ['gate', 'layout-rows', '흡기 댐퍼', '수직 이동', 'blue'],
+    ['rotor', 'propeller', '송풍 팬', '각도 조절', 'teal'],
+    ['guide', 'book', '사용 안내', '설명 열기', 'violet'],
+  ].map(([id, icon, name, detail, color], i) => ({
+    id,
+    icon,
+    name,
+    detail,
+    color,
+    x: 151 + i * 246,
+    y: 238,
+  }));
+  const controls = ['press', 'lift', 'turn', 'overlay'].map((kind, i) => ({
+    id: 'ctrl' + i,
+    icon: ['power', 'adjustments', 'rotate-clockwise', 'info-circle'][i],
+    name: ['전원', '높이', '회전각', '조작법'][i],
+    color: nodes[i].color,
+    x: nodes[i].x,
+    y: 449,
+    control: {
+      kind,
+      target: nodes[i].id,
+      amount: [1, 88, 360, 1][i],
+      value: [0, 50, 0, 0][i],
+      face: true,
+      message:
+        i === 3
+          ? '전원 버튼을 누르면 표시등이 켜집니다. 세로 손잡이를 위로 끌면 댐퍼가 올라갑니다. 다이얼을 시계 방향으로 돌리면 팬이 회전합니다.\n\n각 조작은 독립적으로 작동합니다. 초기화를 누르면 처음 상태로 돌아갑니다.'
+          : '',
+    },
+  }));
+  return normalize({
+    title: '환기 장치 조작 패널',
+    subtitle: '아래 조작부를 눌러 위쪽 부품의 변화를 확인하세요. 각도와 높이는 설명용 예시입니다.',
+    nodes: [...nodes, ...controls],
+  });
+}
+function nodeVisual(n, nodes, icons, values) {
+  const value = (m) => values?.get(m.id) ?? m.control.value;
+  let y = n.y,
+    turn = 0,
+    on = false;
+  for (const m of nodes) {
+    const c = m.control;
+    if (!c || c.target !== n.id) continue;
+    if (c.kind === 'lift') y -= round((c.amount * (value(m) - c.value)) / 100);
+    if (c.kind === 'turn') turn = round((c.amount * value(m)) / 100);
+    if (c.kind === 'press') on = !!value(m);
+  }
+  let body = n.control?.face ? controlFace(n, value(n)) : block(n, icons);
+  if (turn && !(n.control?.face && n.control.target === n.id && n.control.kind === 'turn')) {
+    const center = n.detail ? -23 : -15;
+    if (!n.shape && !n.control?.face)
+      body = body.replace(
+        /<g transform="translate\(-56 /,
+        `<g transform="rotate(${turn} 0 ${center}) translate(-56 `,
+      );
+    else body = `<g transform="rotate(${turn})">${body}</g>`;
+  }
+  if (on)
+    body +=
+      rect(-110, -68, 220, 136, '#0fb884', 11, 'fill-opacity=".12" stroke="#058465" stroke-width="3"') +
+      '<circle cx="88" cy="-46" r="9" fill="#008968" stroke="white" stroke-width="2"/>';
+  return { body, y };
+}
+
 export const examples = {
   '가속기 데이터 경로': example(
     '가속기 데이터 경로',
@@ -2424,6 +2586,7 @@ export const examples = {
     '개발자, 코드 저장소, CI, 운영자',
     '1>2: 변경 제출\n2>3: 테스트 요청\n3>2: 통과 보고\n2>4: 승인 요청\n4>2: 배포 승인\n2>1: 완료 통지',
   ),
+  '조작 패널 · 환기 장치': controlExample(),
   '퀵 정렬': lesson(
     '퀵 정렬  /  Quicksort',
     '마지막 값을 피벗으로 삼아 배열을 둘로 나누고, 각 구간에 같은 방법을 반복합니다.',
@@ -2673,6 +2836,7 @@ export function validate(d, icons) {
     } else if (n.icon ? !Object.hasOwn(icons, n.icon) : !Object.hasOwn(parts, n.type))
       throw Error('부품 또는 아이콘 이름 확인: ' + n.id);
   }
+  validateControls(d.nodes);
   const waves = d.nodes.filter((n) => n.bits);
   if (waves.some((n) => n.bits.length !== waves[0].bits.length || n.x !== waves[0].x))
     throw Error('신호의 칸 수와 가로 위치를 맞추세요.');
@@ -3409,6 +3573,7 @@ export function render(
   view = null,
   frame = null,
   artworkFrame = frame,
+  controlValues = null,
 ) {
   const tl = timeline(d),
     { nodes, map, edges, wave, frames } = tl;
@@ -3449,8 +3614,10 @@ export function render(
       body += `<g data-item="${e.id}" cursor="pointer">${line(r.d, 'transparent', 22)}${line(r.d, c, 2.6, e.dashed || !active ? 'stroke-dasharray="6 6"' : '')}<path transform="translate(${x} ${y}) rotate(${a})" d="M0 0L-12 -6V6Z" fill="${c}"/>${text(u + (r.angle ? 14 : 0), v + (r.angle ? 5 : -16), e.label, 16, c, 650, r.angle ? 125 : Math.max(56, r.longest - 8), `text-anchor="${r.angle ? 'start' : 'middle'}"`)}</g>`;
       if (isAnimated && active) fx += motion(r, e, b, tl);
     }
-    for (const n of nodes.filter((n) => n.layer === l.id))
-      body += `<g data-item="${n.id}" transform="translate(${n.x} ${n.y})" cursor="move">${block(n, icons)}</g>`;
+    for (const n of nodes.filter((n) => n.layer === l.id)) {
+      const visual = nodeVisual(n, nodes, icons, controlValues);
+      body += `<g data-item="${n.id}" transform="translate(${n.x} ${visual.y})" cursor="move">${visual.body}</g>`;
+    }
     body += '</g>';
   }
   if (wave && isAnimated) {

@@ -1,6 +1,6 @@
 ---
 name: "engineering-diagrams"
-description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·퀵 정렬(Quicksort)·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, 입체 기판·분해도·평면도, CoWoS-S 반도체 패키지와 HBM3 적층, RNGD 칩 내부망, 가속기 서버 조립도·냉각 팬·기판 아이콘, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
+description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·퀵 정렬(Quicksort)·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, 입체 기판·분해도·평면도, CoWoS-S 반도체 패키지와 HBM3 적층, RNGD 칩 내부망, 가속기 서버 조립도·냉각 팬·기판 아이콘, 데이터 경로, 디지털 타이밍도, 누름 버튼·세로 슬라이더·회전 다이얼·설명 오버레이를 연결하는 인터랙션, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
 ---
 
 # Engineering diagrams
@@ -30,6 +30,13 @@ Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built
 ```
 
 For binary timing use rows like `{"id":"s0","name":"CLK","bits":"01010101","x":520,"y":160,"color":"blue"}`. Give every row the same x and bit count, 1 to 64, y spaced by 104. Specify the real interval per cell in the subtitle if known. Do not interpolate edges. Colors: `blue teal violet orange slate rose`. Keep names short. The editor supports moving, connecting, ordering layers, hiding, locking and annotating; save work as HTML before closing. Presentation mode hides editor pins.
+
+## Interactive controls
+
+- Open 조작 패널 · 환기 장치 to test a switch, vertical slider, rotary dial and information overlay. In 편집 select a freeform block, choose 동작 설정, select the action and target, and use 적용 후 조작. Use the original block as the trigger or check 부품 대신 조작기 모양 표시. Switch to 조작 to test without changing the layout. Esc closes an overlay. Arrow keys adjust focused controls. 초기화 restores the configured values.
+- Attach a control object to a block, for example `{"kind":"lift","target":"gate","amount":88,"value":50,"face":true,"message":""}`. Use a local, non-wave node ID. The value is a percentage (0–100). For lift the edit position corresponds to the initial value. For turn, 100% corresponds to the full angle. Use an integer amount from 1–360 in drawing units or degrees. For press use value 0 or 100. For overlay use a plain text message up to 500 characters. Do not use arbitrary scripts or external actions.
+- Test the full travel for clearance, especially near wires, labels, annotations and the edge of the drawing. Use unconnected parts for moving illustrations. HTML stores the control bindings and defaults. SVG captures the displayed control positions but contains no interactive controls, popups or event scripts. A motion SVG does not record gestures.
+- In 퀵 정렬 a vertical slider and dial seek through the steps. Click a numbered tile to see its role at that frame. Verify the source and destination during a swap and that the next step dismisses the explanation.
 
 ## Server hardware
 
