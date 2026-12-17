@@ -857,6 +857,50 @@ function probeMath(p) {
 }
 
 function stepPanel(p) {
+  if (doc.study.kind === 'rngd') {
+    p.innerHTML =
+      '<h3>RNGD · 구조 탐색</h3><div class="stack" id="stepList">' +
+      tl.events
+        .map(
+          (e, i) =>
+            '<button style="justify-content:flex-start" data-jump="' +
+            i +
+            '">' +
+            glyph(e.icon, 22) +
+            esc(e.label) +
+            '</button>',
+        )
+        .join('') +
+      '</div><p class="dim">그림의 PE를 누르면 내부가 보입니다. 확대도를 다시 누르면 전체로 돌아옵니다.</p><h3>PE 기호</h3>' +
+      [
+        ['matrix', 'Tensor Unit', '텐서 연산'],
+        ['device-sd-card', 'SPM', '로컬 메모리'],
+        ['cpu', 'CPU', '제어'],
+        ['topology-star-3', 'PE Network', '내부 연결망'],
+        ['arrows-exchange', 'Tensor DMA', '데이터 전송'],
+      ]
+        .map(
+          ([k, en, ko]) =>
+            '<div class="row spaced" style="color:#006e65">' +
+            glyph(k, 23) +
+            '<span class="grow">' +
+            en +
+            '</span><small>' +
+            ko +
+            '</small></div>',
+        )
+        .join('') +
+      '<h3>원본 기준</h3><p class="dim">HBM3 한 경로는 6 Gbps × 1,024입니다. 두 경로의 합은 1.536 TB/s로, 원본은 1.5 TB/s로 표기합니다.</p><small>점의 이동은 연결을 보여 주는 예시이며 실제 전송 시간이나 라우팅 순서가 아닙니다.</small>';
+    $('stepList').onclick = (e) => {
+      const b = e.target.closest('[data-jump]');
+      if (!b) return;
+      play(false);
+      seek(+b.dataset.jump * 24 + 11);
+      notify(tl.events[+b.dataset.jump].message);
+    };
+    flagStep();
+    return;
+  }
   if (tl.math) return mathPanel(p);
   const { kind, input, right } = doc.study,
     mat = kind === 'matrix',
@@ -941,7 +985,13 @@ function flagStep() {
 }
 function panel() {
   const p = $('panel');
-  $('tabs').innerHTML = [doc.study ? '입력' : '부품', '아이콘', '레이어', '주석', '내 부품']
+  $('tabs').innerHTML = [
+    doc.study?.kind === 'rngd' ? '구조' : doc.study ? '입력' : '부품',
+    '아이콘',
+    '레이어',
+    '주석',
+    '내 부품',
+  ]
     .map((x, i) =>
       btn(
         'tab' + i,
@@ -1852,6 +1902,15 @@ $('paper').onpointerdown = (e) => {
   if (markup || mode === 'straight' || mode === 'bezier') return markStart(e, p);
   if (pin) return reviewAction('goto', pin);
   if (mode === 'annotate') return annotate(p.x, p.y, id);
+  if (doc.study?.kind === 'rngd' && doc.layers.some((l) => l.id === 'diagram' && l.show)) {
+    const inZoom = Math.floor(frame / 24) === 3;
+    if (p.y < 165 || p.y > (inZoom ? 840 : 730) || p.x < 46 || p.x > 1396) return;
+    const index = inZoom ? 0 : p.x < 350 ? 1 : p.x >= 1190 ? 4 : p.y >= 348 && p.y <= 560 ? 2 : 3;
+    play(false);
+    seek(index * 24 + 11);
+    notify(tl.events[index].message);
+    return;
+  }
   if (tl.math) return probeMath(p);
   if (doc.study) return;
   if (mode === 'connect') {
@@ -1941,6 +2000,12 @@ $('panel').onclick = (e) => {
   if (tab === 2) editLayer(b.closest('[data-layer]')?.dataset.layer, action);
   if (tab === 3) reviewAction(action, b.closest('[data-note]')?.dataset.note);
 };
+const savedDrawing = $('savedDrawing');
+if (savedDrawing?.textContent.trim()) {
+  const drawing = JSON.parse(savedDrawing.textContent);
+  validate(drawing, icons);
+  examples['기존 도면 · ' + drawing.title] = drawing;
+}
 $('template').innerHTML =
   opt('', '편집 중', '') +
   Object.keys(examples)
@@ -1960,12 +2025,13 @@ $('template').onchange = (e) => {
     '예제를 열었습니다. 실행 취소로 이전 도면을 복원할 수 있습니다.',
     true,
   );
-  play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+  play(d.study?.kind !== 'rngd' && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (d.study?.kind === 'rngd') notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
 };
 $('logo').innerHTML = glyph('route-2', 26);
 $('logo').style.cssText = 'color:#00796f;display:flex';
 document.querySelectorAll('[data-icon]').forEach((b) => {
-  b.insertAdjacentHTML('afterbegin', glyph(b.dataset.icon));
+  if (!b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', glyph(b.dataset.icon));
   if (b.title) b.ariaLabel = b.title;
 });
 $('undo').onclick = () => historyMove(undo, redo);
@@ -2057,6 +2123,9 @@ window.onbeforeunload = (e) => {
 };
 validate(doc, icons);
 refresh();
-if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
+if (doc.study?.kind === 'rngd') {
+  play(false);
+  notify('구조를 선택해 경로를 보거나 재생을 누르세요.');
+} else if (doc.study) notify('입력값을 바꾸거나 단계 목록에서 보고 싶은 순서를 선택하세요.');
 new ResizeObserver(fit).observe($('workspace'));
 requestAnimationFrame(tick);

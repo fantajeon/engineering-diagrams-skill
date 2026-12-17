@@ -1,6 +1,6 @@
 ---
 name: "engineering-diagrams"
-description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
+description: "엔지니어링 시각화, 수학 함수 그래프, 삼각함수·미적분·극좌표·벡터장·히트맵·최대 힙, 워크플로, 플로차트, 협업 시퀀스, 스택·큐·버블 정렬·행렬 곱셈의 단계별 설명, 시스템 아키텍처, 칩·네트워크 블록도, RNGD 칩 내부망 아이콘 도면, 데이터 경로, 디지털 타이밍도, 개인 SVG·로컬 부품 라이브러리, 레이어, 타임라인 구간 주석, 직선·베지어 주석과 사진 첨부·배치를 다룬다. Build and edit offline single-HTML engineering diagrams with reusable components, searchable Tabler icons, 12 fps motion, static SVG and animated SVG exports. Apply only new or edited annotations."
 ---
 
 # Engineering diagrams
@@ -30,6 +30,11 @@ Use the directory containing this file as `SKILL`. Use Node.js 20+ and its built
 ```
 
 For binary timing use rows like `{"id":"s0","name":"CLK","bits":"01010101","x":520,"y":160,"color":"blue"}`. Give every row the same x and bit count, 1 to 64, y spaced by 104. Specify the real interval per cell in the subtitle if known. Do not interpolate edges. Colors: `blue teal violet orange slate rose`. Keep names short. The editor supports moving, connecting, ordering layers, hiding, locking and annotating; save work as HTML before closing. Presentation mode hides editor pins.
+
+## Chip interconnects
+
+- Choose RNGD · 칩 내부망 for the FuriosaAI RNGD interconnection figure (2024). Use the five views: overview, HBM3, NoC, PE detail and I/O. The overview uses positional numbers, not hardware IDs. The sixteen slices belong to the one expanded PE shown in the source. Motion illustrates connections, not measured timing. Keep source bandwidth labels separate from calculations. For another chip, check its own source before reusing the symbols or topology.
+- Keep the existing savedDrawing JSON in the working HTML when updating the renderer. This is local to the working file. Never package the user's saved drawing in a shared skill or repository.
 
 ## Workflows and computed diagrams
 

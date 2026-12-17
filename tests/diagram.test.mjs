@@ -383,3 +383,45 @@ test('reject reversed, negative, fractional and nonnumeric span endpoints', () =
     assert.throws(() => validate(d, icons), /주석의 시작/);
   }
 });
+
+test('RNGD overview preserves two memory paths, eight PE/router pairs and bandwidth labels', () => {
+  const d = examples['RNGD · 칩 내부망'];
+  validate(d, icons);
+  assert.equal(timeline(d).frames, 120);
+  const still = render(d, icons, license);
+  for (const [pattern, count] of [
+    [/data-memory="HBM3"/g, 2],
+    [/data-pe="[1-8]"/g, 8],
+    [/data-router="[1-8]"/g, 8],
+  ])
+    assert.equal(still.match(pattern).length, count);
+  for (const label of [
+    '1.5 TB/s',
+    '256 GB/s',
+    '6 Gbps × 1,024',
+    'Rx 1 TB/s',
+    'Tx 1 TB/s',
+    'PCIe',
+    'Neural Engine',
+    'Security',
+  ])
+    assert.ok(still.includes(label));
+  assert.match(still, /M291 335V426L373 493H410/);
+  assert.match(still, /M291 583V492L373 425H410/);
+});
+test('RNGD detail isolates the source PE and keeps sixteen slices on frames 72 through 95', () => {
+  const d = examples['RNGD · 칩 내부망'];
+  const still = (f) => render(d, icons, license, false, null, f);
+  for (const f of [71, 96]) assert.doesNotMatch(still(f), />Slice</);
+  for (const f of [72, 95]) {
+    const svg = still(f);
+    assert.equal(svg.match(/>Slice</g).length, 16);
+    assert.doesNotMatch(svg, /id="rngd-board"|<animate/);
+    for (const name of ['Tensor Unit', 'SPM', 'CPU', 'PE Network', 'Tensor DMA'])
+      assert.ok(svg.includes(name));
+  }
+  const motion = render(d, icons, license, true);
+  assert.match(motion, /dur="10s"/);
+  assert.match(motion, /<animateTransform/);
+  assert.doesNotMatch(motion, /<script|<image|undefined|NaN/);
+});

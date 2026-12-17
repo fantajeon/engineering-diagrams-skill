@@ -93,6 +93,7 @@ function example(title, subtitle, items, links) {
   });
 }
 export function trace(study) {
+  if (study.kind === 'rngd') return rngdViews;
   const { kind, input } = study,
     events = [];
   const check = (ok, message) => {
@@ -608,6 +609,399 @@ function studyLayers(d, tl, animated, frame) {
     .join('');
 }
 
+// The figure numbers PEs by reading order, not by hardware address.
+const rngdViews = [
+  {
+    label: '전체 구조',
+    message: 'PE 8개가 각자 라우터 하나를 통해 중앙의 칩 내부망(NoC)에 연결됩니다.',
+    icon: 'topology-complex',
+  },
+  {
+    label: 'HBM3 경로',
+    message: '두 메모리 네트워크는 각각 위아래 두 줄의 라우터에 연결됩니다.',
+    icon: 'stack-3',
+  },
+  {
+    label: 'NoC 라우터',
+    message: '가로로 이웃한 라우터와 위아래 라우터 사이에서 데이터를 주고받습니다.',
+    icon: 'arrows-cross',
+  },
+  {
+    label: 'PE 내부',
+    message: '원본에서 내부를 펼쳐 보인 오른쪽 위 PE입니다. 확대도는 물리 크기와 무관합니다.',
+    icon: 'cpu-2',
+  },
+  {
+    label: '입출력과 제어',
+    message: 'PCIe와 두 줄의 끝 라우터가 Neural Engine Network에 연결됩니다.',
+    icon: 'plug-connected',
+  },
+];
+function rngdDrawing(d, icons, tl, animated, frame) {
+  const teal = '#006e65',
+    blue = '#2158a5',
+    violet = '#7048aa',
+    gold = '#a84b13',
+    navy = '#163957',
+    pale = '#f1f6fa';
+  const ico = (k, x, y, z, c) => symbol(icons, k, c, x - z / 2, y - z / 2, z);
+  const box = (x, y, w, h, bg, edge, r = 10, sw = 2) =>
+    rect(x, y, w, h, bg, r, `stroke="${edge}" stroke-width="${sw}"`);
+  const dot = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+  const tag = (x, y, s, c) => text(x, y, s, 18, c, 700);
+  const centers = [456, 660, 864, 1068];
+  const cols = (fn) => centers.map(fn).join('');
+  const unit = (x, y, scale = 1) =>
+    `<g transform="translate(${x} ${y}) scale(${scale})">` +
+    repeat(4, (j) =>
+      repeat(4, (i) => rect(i * 10 - 19, j * 10 - 19, 8, 8, (i + j) % 3 === 0 ? '#76d5bc' : teal, 1.6)),
+    ) +
+    '</g>';
+  function pe(x, y, i) {
+    const top = i < 4;
+    const core = top ? y + 56 : y + 106,
+      io = top ? y + 136 : y + 26;
+    return (
+      `<g data-pe="${i + 1}"><title>PE ${i + 1} · Tensor Unit, SPM, CPU, PE Network, Tensor DMA</title>` +
+      box(x - 90, y, 180, 164, '#edf9f5', '#83c4b5', 12) +
+      unit(x - 49, core, 1.22) +
+      text(x - 8, core - 2, `PE ${i + 1}`, 23, teal, 750) +
+      text(x - 8, core + 22, 'Tensor', 17, teal, 550) +
+      line(`M${x - 78} ${top ? y + 108 : y + 54}h156`, '#b3dace', 2) +
+      ['device-sd-card', 'cpu', 'topology-star-3', 'arrows-exchange']
+        .map((k, j) => ico(k, x + 42 * j - 63, io, 27, teal))
+        .join('') +
+      '</g>'
+    );
+  }
+  function router(x, y, i) {
+    return (
+      `<g data-router="${i + 1}"><title>Cluster Network Router ${i + 1}</title>` +
+      rect(x - 46, y - 27, 92, 54, blue, 9) +
+      ico('arrows-cross', x - 20, y, 32, 'white') +
+      middle(x + 17, y + 7, `R${i + 1}`, 20, 'white', 750) +
+      '</g>'
+    );
+  }
+  function hbm(y) {
+    const stack = repeat(4, (i) => {
+      const cy = y + 9 - i * 12;
+      return (
+        `<path d="M54 ${cy}l52 -22 52 22v8l-52 22 -52 -22Z" fill="${i === 3 ? '#b497e3' : '#7651ad'}" stroke="white" stroke-width="2"/>` +
+        line(`M54 ${cy}l52 22 52 -22M106 ${cy + 22}v8`, '#e6daf9', 2)
+      );
+    });
+    return (
+      `<g data-memory="HBM3">` +
+      stack +
+      middle(106, y + 66, 'HBM3', 22, violet, 750) +
+      line(`M158 ${y - 7}h26m-26 8h26`, violet, 3) +
+      box(184, y - 73, 68, 146, '#f4effb', '#bda6db') +
+      ico('cpu-2', 218, y - 30, 39, violet) +
+      middle(218, y + 17, '제어기', 17, violet, 700) +
+      middle(218, y + 45, 'PHY', 17, violet, 700) +
+      line(`M252 ${y - 7}h20m-20 8h20`, violet, 3) +
+      box(272, y - 73, 72, 146, '#f4effb', '#bda6db') +
+      ico('network', 308, y - 30, 37, violet) +
+      middle(308, y + 17, '메모리', 17, violet, 700) +
+      middle(308, y + 45, '연결망', 17, violet, 700) +
+      '</g>'
+    );
+  }
+  function port(x, y, name, icon) {
+    return ico(icon, x, y, 41, gold) + middle(x, y + 45, name, 18, gold, 700);
+  }
+  function ioPanel() {
+    return (
+      '<g data-io="PCIe">' +
+      box(1200, 180, 196, 548, '#fff8ee', '#edccaa', 14) +
+      port(1298, 227, 'PCIe', 'plug-connected') +
+      line('M1298 294v52m-6 -7l6 7 6 -7', gold, 3) +
+      box(1215, 357, 166, 172, '#fff', '#dc9c61') +
+      ico('topology-star-3', 1298, 401, 47, gold) +
+      middle(1298, 451, 'Neural Engine', 19, gold, 700) +
+      middle(1298, 477, 'Network', 19, gold, 700) +
+      line('M1215 545h166M1215 635h166', '#e9cbac', 1.6) +
+      ico('cpu', 1249, 590, 37, gold) +
+      text(1278, 584, 'Dual Core', 17, gold, 680) +
+      text(1278, 607, 'CPU', 17, gold, 680) +
+      ico('shield-lock', 1249, 680, 37, gold) +
+      text(1278, 675, 'Security', 17, gold, 680) +
+      text(1278, 698, 'Engine', 17, gold, 680) +
+      '</g>'
+    );
+  }
+  function wires() {
+    let s = rect(364, 370, 807, 178, '#eef5ff', 14);
+    for (const y of [412, 506]) {
+      s += repeat(3, (i) =>
+        repeat(4, (j) =>
+          line(`M${centers[i] + 46} ${y - 12 + j * 8}h112`, j % 2 ? '#80a7d9' : '#447bbc', 3),
+        ),
+      );
+      s += line(`M1114 ${y - 5}h101m-101 10h101`, gold, 3);
+    }
+    s += cols((x) =>
+      repeat(2, (j) =>
+        line(`M${x - 6 + j * 12} 344V385M${x - 6 + j * 12} 439V479M${x - 6 + j * 12} 533V564`, blue, 3),
+      ),
+    );
+    s +=
+      line('M308 335V412H410M308 583V506H410', violet, 4) +
+      line('M291 335V426L373 493H410', violet, 4) +
+      line('M291 583V492L373 425H410', 'white', 11) +
+      line('M291 583V492L373 425H410', violet, 4);
+    const arrow = (x, y, a, c) =>
+      `<path d="M-6 -5L4 0L-6 5Z" transform="translate(${x} ${y}) rotate(${a})" fill="${c}"/>`;
+    s += cols((x) =>
+      [361, 459, 549].map((y) => arrow(x - 6, y, 90, blue) + arrow(x + 6, y, -90, blue)).join(''),
+    );
+    s += [412, 506].map((y) => arrow(1164, y - 5, 180, gold) + arrow(1164, y + 5, 0, gold)).join('');
+    return s;
+  }
+  const heading =
+    tag(52, 149, 'HBM3 × 2', violet) +
+    tag(367, 149, '연산 블록  PE × 8', teal) +
+    tag(1202, 149, '입출력 · 제어', gold);
+  const board =
+    heading +
+    ioPanel() +
+    wires() +
+    hbm(262) +
+    hbm(656) +
+    cols((x, i) => pe(x, 180, i) + pe(x, 564, i + 4) + router(x, 412, i) + router(x, 506, i + 4)) +
+    text(52, 414, 'NoC', 32, blue, 780) +
+    text(52, 448, '칩 내부망', 20, navy, 650) +
+    ico('arrows-cross', 69, 487, 35, blue) +
+    text(98, 494, '라우터 × 8', 21, blue, 700) +
+    repeat(3, (i) => middle(558 + 204 * i, 465, '↔', 24, blue, 700));
+  function metric(x, w, label, value, c) {
+    return text(x, 785, label, 18, muted, 600, w) + text(x, 823, value, 26, c, 730, w);
+  }
+  const stats =
+    line('M52 753H1388', '#cddce4', 2) +
+    metric(52, 294, 'HBM3 한 경로', '6 Gbps × 1,024', violet) +
+    metric(379, 267, 'HBM 전체 대역폭', '1.5 TB/s', violet) +
+    metric(674, 303, '링크 대역폭', '256 GB/s', blue) +
+    metric(982, 408, '라우터 수신 / 송신', 'Rx 1 TB/s  ·  Tx 1 TB/s', blue);
+  function peZoom() {
+    const sliceRows = repeat(2, (row) =>
+      repeat(4, (col) => {
+        const x = 116 + col * 183,
+          y = 240 + row * 94;
+        return (
+          box(x, y, 169, 80, 'white', '#acd6cc', 7) +
+          unit(x + 34, y + 40, 0.86) +
+          text(x + 65, y + 47, 'Slice', 20, teal, 650)
+        );
+      }),
+    );
+    const blocks = [
+      ['device-sd-card', 'SPM', '로컬 메모리'],
+      ['cpu', 'CPU', '연산 제어'],
+      ['topology-star-3', 'PE Network', '내부 연결망'],
+      ['arrows-exchange', 'Tensor DMA', '텐서 전송'],
+    ];
+    return (
+      tag(52, 149, 'PE 4  /  오른쪽 위 연산 블록', teal) +
+      box(52, 178, 852, 543, '#edf9f5', '#83c4b5', 14) +
+      sliceRows +
+      middle(478, 462, 'Tensor Unit', 32, teal, 740) +
+      `<g transform="translate(0 255)">${sliceRows}</g>` +
+      blocks
+        .map(([k, a, b], i) => {
+          const x = 52 + i * 217;
+          return (
+            box(x, 741, 201, 100, pale, '#bfceda') +
+            ico(k, x + 32, 791, 37, blue) +
+            text(x + 60, 783, a, 19, navy, 700) +
+            text(x + 60, 812, b, 17, muted, 520)
+          );
+        })
+        .join('') +
+      tag(968, 149, '전체 칩에서의 위치', navy) +
+      repeat(8, (i) => {
+        const x = 968 + (i % 4) * 106,
+          y = i < 4 ? 180 : 343;
+        return (
+          rect(x, y, 94, 115, i === 3 ? teal : '#e0ecf0', 8) +
+          ico('cpu-2', x + 47, y + 42, 44, i === 3 ? 'white' : '#8096a5') +
+          middle(x + 47, y + 91, `PE ${i + 1}`, 18, i === 3 ? 'white' : navy, 700)
+        );
+      }) +
+      line('M988 319H1354', blue, 5) +
+      repeat(4, (i) => dot(1015 + i * 106, 319, 10, blue)) +
+      text(968, 540, 'PE 한 개의 구성', 26, navy, 720) +
+      text(968, 597, '텐서 연산부와 로컬 메모리,', 22, navy, 520) +
+      text(968, 637, '제어·전송 장치가 함께 있습니다.', 22, navy, 520) +
+      text(968, 727, 'Slice 배열', 20, teal, 700) +
+      text(968, 774, '위 8개 + 아래 8개', 29, teal, 730) +
+      text(968, 818, '원본에 표시된 PE 한 개 기준', 18, muted, 500)
+    );
+  }
+  function pulse(points, color, stage) {
+    const lens = points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
+    const length = lens.reduce((x, y) => x + y, 0);
+    function sample(f) {
+      let offset = length * pose(f).progress;
+      for (let j = 0; j < lens.length; j++) {
+        if (offset <= lens[j] || j === lens.length - 1)
+          return points[j]
+            .map((v, k) => round(v + ((points[j + 1][k] - v) * offset) / lens[j]))
+            .join(' ');
+        offset -= lens[j];
+      }
+    }
+    const pos = Array.from({ length: 24 }, (_, i) => sample(i));
+    return (
+      line('M' + points.map((p) => p.join(' ')).join('L'), color, 5) +
+      `<g transform="translate(${pos[animated ? 0 : (frame ?? 23) % 24]})">${animated ? animate('translate', pos, tl.frames, stage * 24) : ''}<circle r="10" fill="${color}" stroke="white" stroke-width="3"/></g>`
+    );
+  }
+  function focus(i) {
+    if (i === 1)
+      return (
+        pulse(
+          [
+            [308, 335],
+            [308, 412],
+            [410, 412],
+          ],
+          violet,
+          i,
+        ) +
+        pulse(
+          [
+            [291, 335],
+            [291, 426],
+            [373, 493],
+            [410, 493],
+          ],
+          violet,
+          i,
+        ) +
+        pulse(
+          [
+            [308, 583],
+            [308, 506],
+            [410, 506],
+          ],
+          violet,
+          i,
+        ) +
+        pulse(
+          [
+            [291, 583],
+            [291, 492],
+            [373, 425],
+            [410, 425],
+          ],
+          violet,
+          i,
+        )
+      );
+    if (i === 2)
+      return (
+        repeat(
+          3,
+          (j) =>
+            pulse(
+              [
+                [centers[j] + 46, 408],
+                [centers[j + 1] - 46, 408],
+              ],
+              blue,
+              i,
+            ) +
+            pulse(
+              [
+                [centers[j + 1] - 46, 510],
+                [centers[j] + 46, 510],
+              ],
+              blue,
+              i,
+            ),
+        ) +
+        cols((x) =>
+          pulse(
+            [
+              [x - 6, 439],
+              [x - 6, 479],
+            ],
+            blue,
+            i,
+          ),
+        )
+      );
+    if (i === 4)
+      return (
+        pulse(
+          [
+            [1298, 294],
+            [1298, 346],
+          ],
+          gold,
+          i,
+        ) +
+        pulse(
+          [
+            [1215, 407],
+            [1114, 407],
+          ],
+          gold,
+          i,
+        ) +
+        pulse(
+          [
+            [1114, 511],
+            [1215, 511],
+          ],
+          gold,
+          i,
+        )
+      );
+    return '';
+  }
+  const visible = (id) => d.layers.some((l) => l.id === id && l.show),
+    current = frame === null ? 0 : Math.floor(frame / 24);
+  const group = (i, body) =>
+    `<g data-stage="${i}" opacity="${animated && i !== 0 ? 0 : 1}">${animated ? stageVisibility(i, tl.events.length) : ''}${body}</g>`;
+  const showBoard = animated
+    ? '<animate attributeName="opacity" values="1;0;1" keyTimes="0;0.6;0.8" dur="10s" calcMode="discrete" repeatCount="indefinite"/>'
+    : '';
+  let out = '';
+  if (visible('diagram')) {
+    if (animated || current !== 3) out += `<g id="rngd-board">${showBoard}${board}${stats}</g>`;
+    if (animated || current === 3) out += group(3, peZoom());
+  }
+  if (visible('explain')) {
+    out += rect(52, 862, 1336, 54, '#eff5f8', 7);
+    tl.events.forEach((e, i) => {
+      if (animated || current === i)
+        out += group(
+          i,
+          (visible('diagram') ? focus(i) : '') +
+            ico(e.icon, 83, 889, 30, blue) +
+            text(111, 896, e.message, 20, navy, 620, 1250),
+        );
+    });
+  }
+  return (
+    out +
+    text(52, 951, 'FuriosaAI  ·  RNGD  ·  Interconnection Networks  (2024)', 16, muted, 500) +
+    text(
+      1388,
+      951,
+      '원본의 대역폭 표기  ·  PE와 라우터 번호는 위치 표시용',
+      16,
+      muted,
+      500,
+      750,
+      'text-anchor="end"',
+    )
+  );
+}
+
 export const examples = {
   '가속기 데이터 경로': example(
     '가속기 데이터 경로',
@@ -666,6 +1060,13 @@ export const examples = {
       [4, 3, '재생', 'blue', 5],
     ],
   ),
+  'RNGD · 칩 내부망': normalize({
+    title: 'RNGD  /  칩 내부 연결망',
+    subtitle: '두 HBM3 경로가 칩 내부망을 통해 위아래 네 개씩 배치된 연산 블록(PE)과 연결됩니다.',
+    nodes: [],
+    study: { kind: 'rngd' },
+    layers: [layer('diagram', '칩 구조'), layer('explain', '경로와 설명')],
+  }),
   '디지털 타이밍': normalize({
     title: 'Ready / Valid 핸드셰이크',
     subtitle: '상승 에지에서 VALID와 READY가 모두 1이면 데이터를 전달합니다. 한 칸은 반 주기입니다.',
@@ -1670,11 +2071,13 @@ export function render(
     right = Math.max(1040, ...nodes.map((n) => n.x + size(n)[0] + 55)),
     top = Math.min(0, ...nodes.map((n) => n.y - size(n)[1] - 124)),
     bottom = Math.max(d.study ? 600 : 570, ...nodes.map((n) => n.y + size(n)[1] + 68));
-  const [X, Y, W, H] = view ?? [left, top, right - left, bottom - top];
+  const isRngd = d.study?.kind === 'rngd';
+  const [X, Y, W, H] = view ?? (isRngd ? [0, 0, 1440, 978] : [left, top, right - left, bottom - top]);
   let fx = '',
     body = '';
   if (tl.math)
     body = drawMath(d, tl.math, isAnimated, frame, { text, rect, line, middle, stageVisibility, round });
+  else if (isRngd) body = rngdDrawing(d, icons, tl, isAnimated, frame);
   else if (d.study) body = studyLayers(d, tl, isAnimated, frame);
   for (const l of d.study ? [] : d.layers) {
     if (!l.show) continue;
@@ -1708,6 +2111,7 @@ export function render(
     )}${line(`M0 ${y}v${h}`, '#c45014', 3)}</g>`;
   }
   const header =
+    (isRngd ? text(1388, 54, 'FuriosaAI    /    RNGD', 22, muted, 650, 400, 'text-anchor="end"') : '') +
     text(X + 52, Y + 54, d.title, 30, ink, 730, W - (d.study ? 250 : 110)) +
     text(X + 53, Y + 86, d.subtitle, 17, muted, 450, W - 108) +
     line(`M${X + 52} ${Y + 105}h${W - 104}`, '#d9e2e7', 1);
